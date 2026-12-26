@@ -293,7 +293,7 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                           ) : (
                             <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                           )}
-                          <span>ICMP Ping Fallback</span>
+                          <span>ICMP Ping Check</span>
                         </span>
                         <span className="text-[10px] theme-text-dim shrink-0">
                           {!diag.pingCheck.skipped && diag.pingCheck.latencyMs !== undefined
@@ -303,7 +303,7 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                       </div>
                       {diag.pingCheck.skipped ? (
                         <p className="theme-text-dim break-all">
-                          {diag.pingCheck.error || 'Skipped (SNMP responding)'}
+                          {diag.pingCheck.error || 'ICMP unavailable'}
                         </p>
                       ) : diag.pingCheck.ok ? (
                         <p className="text-emerald-600 dark:text-emerald-400">

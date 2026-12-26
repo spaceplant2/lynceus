@@ -201,8 +201,6 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
 
           const pingTitle = isConnecting
             ? 'Ping: pending'
-            : snmpOk && (pingState === null || pingState === undefined)
-            ? 'Ping: skipped (SNMP responding)'
             : pingState === true
             ? `Ping: reachable${dev.pingLatencyMs !== undefined ? ` (${dev.pingLatencyMs}ms)` : ''}`
             : pingState === false

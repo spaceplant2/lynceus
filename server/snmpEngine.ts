@@ -708,12 +708,13 @@ export class SnmpEngine {
       const allowSim = this.config.settings.allowLabSimulationFallback;
       const now = Date.now();
 
-      // Stage 1: Generic MIB-II SNMP liveness check (sysDescr.0 -> sysUpTime.0)
-      const reachabilityCheck = await this.runGenericSnmpCheck(dev, 2500, 0);
+      // Stage 1: Run generic MIB-II SNMP check and ICMP ping in parallel
+      const [reachabilityCheck, pingCheck] = await Promise.all([
+        this.runGenericSnmpCheck(dev, 2500, 0),
+        this.runPingCheck(dev.host),
+      ]);
 
       if (!reachabilityCheck.ok) {
-        // Stage 2: ICMP ping fallback when SNMP fails
-        const pingCheck = await this.runPingCheck(dev.host);
         const errMsg = reachabilityCheck.error || 'SNMP timeout (no response from target agent)';
 
         if (allowSim) {
@@ -826,7 +827,8 @@ export class SnmpEngine {
         combinedResults,
         latencyMs,
         pollStatus,
-        reachabilityCheck.value !== undefined ? String(reachabilityCheck.value) : undefined
+        reachabilityCheck.value !== undefined ? String(reachabilityCheck.value) : undefined,
+        pingCheck
       );
 
       this.diagnosticsMap.set(dev.id, {
@@ -846,7 +848,7 @@ export class SnmpEngine {
         totalSuccesses: (prevDiag?.totalSuccesses || 0) + 1,
         lastError: pollStatus === 'partial' ? firstOidError : undefined,
         reachabilityCheck,
-        pingCheck: { ok: true, skipped: true, checkedAt: now },
+        pingCheck,
         oidResults: combinedResults,
       });
     } finally {
@@ -862,7 +864,8 @@ export class SnmpEngine {
     oidResults: DiagnosticOidResult[],
     latencyMs: number,
     pollStatus: PollStatus,
-    sysDescr?: string
+    sysDescr?: string,
+    pingCheck?: DeviceDiagnostics['pingCheck']
   ): void {
     const existing = this.telemetryMap.get(dev.id);
     if (!existing) return;
@@ -1044,9 +1047,9 @@ export class SnmpEngine {
       hasLiveReading: okCount > 0,
       pollStatus,
       snmpReachable: true,
-      pingReachable: null,
-      pingLatencyMs: undefined,
-      pingError: undefined,
+      pingReachable: pingCheck ? (pingCheck.skipped ? null : pingCheck.ok) : existing.pingReachable,
+      pingLatencyMs: pingCheck?.latencyMs,
+      pingError: pingCheck?.error,
       sysDescr: sysDescr ?? existing.sysDescr,
       lastLatencyMs: latencyMs,
       lastError: pollStatus === 'partial' ? oidResults.find((r) => r.status === 'error')?.error : undefined,
@@ -1428,14 +1431,12 @@ export class SnmpEngine {
       }
     }
 
-    // Stage 1: Generic MIB-II SNMP reachability check (sysDescr.0 -> sysUpTime.0)
+    // Stage 1: Run generic MIB-II SNMP check and ICMP ping in parallel
     const now = Date.now();
-    const reachabilityCheck = await this.runGenericSnmpCheck(dev, 3000, 1);
-
-    // Stage 1b: If SNMP failed, run ICMP ping fallback
-    const pingCheck = reachabilityCheck.ok
-      ? { ok: true, skipped: true, checkedAt: now }
-      : await this.runPingCheck(dev.host);
+    const [reachabilityCheck, pingCheck] = await Promise.all([
+      this.runGenericSnmpCheck(dev, 3000, 1),
+      this.runPingCheck(dev.host),
+    ]);
 
     // Stage 2: Query every configured metric and outlet OID individually
     const allItems = [...metricItems, ...outletItems];
@@ -1464,7 +1465,8 @@ export class SnmpEngine {
         queryRes.results,
         latencyMs,
         pollStatus,
-        reachabilityCheck.value !== undefined ? String(reachabilityCheck.value) : undefined
+        reachabilityCheck.value !== undefined ? String(reachabilityCheck.value) : undefined,
+        pingCheck
       );
     } else {
       lastError =

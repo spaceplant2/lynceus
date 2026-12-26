@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { DeviceTelemetry } from '../types/power.ts';
 import { MetricCard } from './MetricCard.tsx';
+import { DeviceDiagnosticsModal } from './DeviceDiagnosticsModal.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import {
   Zap,
@@ -23,31 +24,46 @@ interface DeviceOverviewProps {
   telemetry: DeviceTelemetry[];
   onTriggerLabEvent: (deviceId: string, event: 'toggle_mains' | 'toggle_overload' | 'toggle_temp') => void;
   onNavigateToOutlets: (deviceId?: string) => void;
+  onOpenInProbe?: (deviceId: string) => void;
+  onRefreshTelemetry?: () => void;
+}
+
+function hasDeviceMetric(dev: DeviceTelemetry, key: string): boolean {
+  if (dev.isSimulated) return true;
+  if (!dev.hasLiveReading) return false;
+  return Array.isArray(dev.supportedMetrics) && dev.supportedMetrics.includes(key);
 }
 
 export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
   telemetry,
   onTriggerLabEvent,
   onNavigateToOutlets,
+  onOpenInProbe,
+  onRefreshTelemetry,
 }) => {
-  const { theme, mode } = useTheme();
+  const { theme } = useTheme();
+  const [diagDeviceId, setDiagDeviceId] = useState<string | null>(null);
 
   // Deduplicate telemetry by id to guarantee unique device rendering and accurate aggregates
   const uniqueDevices = Array.from(new Map(telemetry.map((d) => [d.id, d])).values());
 
-  // Compute aggregate stats across devices
+  // Compute aggregate stats across devices (using only real/simulated available readings)
   const upsDevices = uniqueDevices.filter((d) => d.type === 'ups');
-  const pduDevices = uniqueDevices.filter((d) => d.type === 'pdu');
+  const devicesWithPower = uniqueDevices.filter((d) => hasDeviceMetric(d, 'outputPowerWatts'));
+  const devicesWithVolt = uniqueDevices.filter((d) => hasDeviceMetric(d, 'inputVoltage'));
+  const upsWithRuntime = upsDevices.filter(
+    (d) => hasDeviceMetric(d, 'runtimeRemainingMin') && d.runtimeRemainingMin !== undefined
+  );
 
-  const totalPowerWatts = uniqueDevices.reduce((sum, d) => sum + (d.outputPowerWatts || 0), 0);
-  const totalPowerKw = (totalPowerWatts / 1000).toFixed(2);
+  const totalPowerWatts = devicesWithPower.reduce((sum, d) => sum + (d.outputPowerWatts || 0), 0);
+  const totalPowerKw = devicesWithPower.length > 0 ? (totalPowerWatts / 1000).toFixed(2) : '--';
 
-  const avgInputVolt = uniqueDevices.length
-    ? (uniqueDevices.reduce((sum, d) => sum + d.inputVoltage, 0) / uniqueDevices.length).toFixed(1)
-    : '120.0';
+  const avgInputVolt = devicesWithVolt.length > 0
+    ? (devicesWithVolt.reduce((sum, d) => sum + d.inputVoltage, 0) / devicesWithVolt.length).toFixed(1)
+    : '--';
 
-  const minBatteryRuntime = upsDevices.length
-    ? Math.min(...upsDevices.map((d) => d.runtimeRemainingMin ?? 999))
+  const minBatteryRuntime = upsWithRuntime.length > 0
+    ? Math.min(...upsWithRuntime.map((d) => d.runtimeRemainingMin ?? 999))
     : null;
 
   const totalOutlets = uniqueDevices.reduce((sum, d) => sum + (d.outlets?.length || 0), 0);
@@ -55,6 +71,10 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
     (sum, d) => sum + (d.outlets || []).filter((o) => o.state === 'on').length,
     0
   );
+
+  const activeDiagDevice = diagDeviceId
+    ? uniqueDevices.find((d) => d.id === diagDeviceId) || null
+    : null;
 
   return (
     <div className="space-y-6">
@@ -64,7 +84,11 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
           label="Total Active Load"
           value={totalPowerKw}
           unit="kW"
-          subtext={`${totalPowerWatts.toLocaleString()} Watts aggregate`}
+          subtext={
+            devicesWithPower.length > 0
+              ? `${totalPowerWatts.toLocaleString()} Watts aggregate`
+              : 'Awaiting live readings'
+          }
           status={totalPowerWatts > 4500 ? 'warning' : 'normal'}
           icon={<Zap className="w-4 h-4" />}
         />
@@ -72,8 +96,16 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
           label="Average Input Line"
           value={avgInputVolt}
           unit="VAC"
-          subtext="60.0 Hz nominal frequency"
-          status={Number(avgInputVolt) < 110 || Number(avgInputVolt) > 126 ? 'warning' : 'normal'}
+          subtext={
+            devicesWithVolt.length > 0
+              ? `${devicesWithVolt.length} reporting node${devicesWithVolt.length === 1 ? '' : 's'}`
+              : 'No voltage OID reporting'
+          }
+          status={
+            avgInputVolt !== '--' && (Number(avgInputVolt) < 110 || Number(avgInputVolt) > 126)
+              ? 'warning'
+              : 'normal'
+          }
           icon={<Activity className="w-4 h-4" />}
         />
         <MetricCard
@@ -96,30 +128,56 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
 
       {/* 2. Device Cards Header */}
       <div className="flex items-center justify-between border-b theme-border pb-3">
-        <div>
-          <h2 className="text-base font-semibold theme-text-main tracking-tight">Monitored Infrastructure</h2>
-          <div className="text-xs theme-text-muted mt-0.5 flex items-center gap-2 font-mono">
-            <span>{uniqueDevices.length} Devices Registered</span>
-            <span aria-hidden="true" className="theme-text-dim">·</span>
-            <span>Polling UDP:161</span>
-            <span aria-hidden="true" className="theme-text-dim">·</span>
-            <span>Rolling Telemetry Buffer</span>
-          </div>
-        </div>
+        <h2 className="text-base font-semibold theme-text-main tracking-tight">Monitored Infrastructure</h2>
       </div>
 
       {/* 3. Device Cards Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {uniqueDevices.map((dev) => {
           const isUPS = dev.type === 'ups';
-          const isOverload = dev.outputLoadPct >= 80;
+          const isOffline = dev.state === 'offline';
+          const isConnecting = dev.state === 'connecting';
+          const isPartial = dev.pollStatus === 'partial';
+          const hasLoad = hasDeviceMetric(dev, 'outputLoadPct');
+          const hasPower = hasDeviceMetric(dev, 'outputPowerWatts');
+          const hasVolt = hasDeviceMetric(dev, 'inputVoltage');
+          const hasFreq = hasDeviceMetric(dev, 'inputFrequency');
+          const hasAmps = hasDeviceMetric(dev, 'outputCurrentAmps');
+          const hasBatt = hasDeviceMetric(dev, 'batteryPct');
+          const hasTemp = hasDeviceMetric(dev, 'batteryTempCelsius');
+          const isOverload = hasLoad && dev.outputLoadPct >= 80;
           const isOnBattery = dev.state === 'on_battery';
 
-          const cardBorder = isOnBattery
+          const cardBorder = isOffline
+            ? 'border-rose-500/60 bg-rose-500/5'
+            : isOnBattery
             ? 'border-amber-500/60 bg-amber-500/10'
             : isOverload
             ? 'border-rose-500/60 bg-rose-500/10'
             : 'theme-card border';
+
+          const statusLabel = isOffline
+            ? 'OFFLINE'
+            : isConnecting
+            ? 'CONNECTING'
+            : isOnBattery
+            ? 'ON BATTERY'
+            : dev.state === 'overload'
+            ? 'OVERLOAD'
+            : dev.state === 'low_battery'
+            ? 'LOW BATTERY'
+            : isPartial
+            ? 'PARTIAL'
+            : 'NOMINAL';
+
+          const statusColor =
+            isOffline || dev.state === 'overload' || dev.state === 'low_battery'
+              ? 'text-rose-500 dark:text-rose-400'
+              : isOnBattery || isPartial
+              ? 'text-amber-500 dark:text-amber-400'
+              : isConnecting
+              ? 'theme-text-muted'
+              : 'text-emerald-600 dark:text-emerald-400';
 
           return (
             <div
@@ -143,38 +201,55 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
                       <h3 className="text-sm font-semibold theme-text-main tracking-tight">
                         {dev.name}
                       </h3>
-                      <div className="text-xs theme-text-muted font-mono mt-0.5 flex items-center gap-2">
+                      <div className="text-xs theme-text-muted font-mono mt-0.5 flex flex-wrap items-center gap-2">
                         <span>{dev.host}:{dev.port}</span>
                         <span aria-hidden="true" className="theme-text-dim">·</span>
                         <span className="uppercase">{dev.type}</span>
                         <span aria-hidden="true" className="theme-text-dim">·</span>
-                        <span>{dev.isSimulated ? 'Lab Simulator' : 'Physical SNMP'}</span>
+                        <span>
+                          {dev.isSimulated
+                            ? 'Lab Simulator'
+                            : dev.lastLatencyMs !== undefined && !isConnecting
+                            ? `Physical SNMP (${dev.lastLatencyMs}ms)`
+                            : 'Physical SNMP'}
+                        </span>
                       </div>
                     </div>
                   </div>
 
                   {/* Status Indicator */}
                   <div className="text-right shrink-0">
-                    <span
-                      className={`text-xs font-mono font-medium ${
-                        isOnBattery
-                          ? 'text-amber-500 dark:text-amber-400'
-                          : dev.state === 'overload'
-                          ? 'text-rose-500 dark:text-rose-400'
-                          : 'text-emerald-600 dark:text-emerald-400'
-                      }`}
-                    >
-                      {dev.state === 'on_battery'
-                        ? 'ON BATTERY'
-                        : dev.state === 'overload'
-                        ? 'OVERLOAD'
-                        : 'NOMINAL'}
+                    <span className={`text-xs font-mono font-medium ${statusColor}`}>
+                      {statusLabel}
                     </span>
                     <p className="text-[10px] theme-text-dim font-mono mt-0.5">
                       Updated {new Date(dev.lastPolled).toLocaleTimeString()}
                     </p>
                   </div>
                 </div>
+
+                {/* Inline Error Hint for Offline / Partial */}
+                {(isOffline || isPartial) && dev.lastError && (
+                  <div
+                    className={`mb-3 px-2.5 py-1.5 rounded border text-[11px] font-mono flex items-center justify-between gap-2 ${
+                      isOffline
+                        ? 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
+                        : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    <span className="truncate" title={dev.lastError}>
+                      {isPartial && dev.diagnosticsSummary
+                        ? `${dev.diagnosticsSummary.okCount}/${dev.diagnosticsSummary.totalOidCount} OIDs OK · ${dev.lastError}`
+                        : `Last error: ${dev.lastError}`}
+                    </span>
+                    <button
+                      onClick={() => setDiagDeviceId(dev.id)}
+                      className="underline shrink-0 cursor-pointer hover:opacity-80"
+                    >
+                      Inspect
+                    </button>
+                  </div>
+                )}
 
                 {/* Primary Metrics Gauges / Progress */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 my-4">
@@ -184,13 +259,13 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
                       Output Load
                     </span>
                     <span className="text-lg font-bold font-mono theme-text-main tabular-nums">
-                      {dev.outputLoadPct}%
+                      {hasLoad ? `${dev.outputLoadPct}%` : '--'}
                     </span>
                     <div className="w-full bg-slate-200 dark:bg-slate-800 h-1 rounded mt-1.5 overflow-hidden">
                       <div
                         className="h-full transition-all duration-500"
                         style={{
-                          width: `${Math.min(100, dev.outputLoadPct)}%`,
+                          width: hasLoad ? `${Math.min(100, dev.outputLoadPct)}%` : '0%',
                           backgroundColor:
                             dev.outputLoadPct > 90
                               ? '#ef4444'
@@ -201,7 +276,7 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
                       />
                     </div>
                     <span className="text-[10px] theme-text-muted font-mono mt-1 block">
-                      {dev.outputPowerWatts} W
+                      {hasPower ? `${dev.outputPowerWatts} W` : '--'}
                     </span>
                   </div>
 
@@ -211,14 +286,20 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
                       Input Line
                     </span>
                     <span className="text-lg font-bold font-mono theme-text-main tabular-nums">
-                      {dev.inputVoltage}
-                      <span className="text-xs theme-text-muted font-normal ml-0.5">V</span>
+                      {hasVolt ? (
+                        <>
+                          {dev.inputVoltage}
+                          <span className="text-xs theme-text-muted font-normal ml-0.5">V</span>
+                        </>
+                      ) : (
+                        '--'
+                      )}
                     </span>
                     <div className="w-full bg-slate-200 dark:bg-slate-800 h-1 rounded mt-1.5 overflow-hidden">
                       <div
                         className="h-full transition-all duration-500"
                         style={{
-                          width: `${Math.min(100, (dev.inputVoltage / 130) * 100)}%`,
+                          width: hasVolt ? `${Math.min(100, (dev.inputVoltage / 130) * 100)}%` : '0%',
                           backgroundColor:
                             dev.inputVoltage === 0
                               ? '#ef4444'
@@ -229,7 +310,7 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
                       />
                     </div>
                     <span className="text-[10px] theme-text-muted font-mono mt-1 block">
-                      {dev.inputFrequency} Hz
+                      {hasFreq ? `${dev.inputFrequency} Hz` : dev.isSimulated ? `${dev.inputFrequency} Hz` : '--'}
                     </span>
                   </div>
 
@@ -239,14 +320,22 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
                       Current Draw
                     </span>
                     <span className="text-lg font-bold font-mono theme-text-main tabular-nums">
-                      {dev.outputCurrentAmps}
-                      <span className="text-xs theme-text-muted font-normal ml-0.5">A</span>
+                      {hasAmps ? (
+                        <>
+                          {dev.outputCurrentAmps}
+                          <span className="text-xs theme-text-muted font-normal ml-0.5">A</span>
+                        </>
+                      ) : (
+                        '--'
+                      )}
                     </span>
                     <div className="w-full bg-slate-200 dark:bg-slate-800 h-1 rounded mt-1.5 overflow-hidden">
                       <div
                         className="h-full bg-indigo-500 transition-all duration-500"
                         style={{
-                          width: `${Math.min(100, (dev.outputCurrentAmps / (dev.ratedAmps || 16)) * 100)}%`,
+                          width: hasAmps
+                            ? `${Math.min(100, (dev.outputCurrentAmps / (dev.ratedAmps || 16)) * 100)}%`
+                            : '0%',
                         }}
                       />
                     </div>
@@ -262,14 +351,26 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
                     </span>
                     <span className="text-lg font-bold font-mono theme-text-main tabular-nums">
                       {isUPS
-                        ? `${dev.batteryPct}%`
-                        : `${dev.batteryTempCelsius || 24}°C`}
+                        ? hasBatt && dev.batteryPct !== undefined
+                          ? `${dev.batteryPct}%`
+                          : '--'
+                        : hasTemp && dev.batteryTempCelsius !== undefined
+                        ? `${dev.batteryTempCelsius}°C`
+                        : dev.isSimulated
+                        ? `${dev.batteryTempCelsius || 24}°C`
+                        : '--'}
                     </span>
                     <div className="w-full bg-slate-200 dark:bg-slate-800 h-1 rounded mt-1.5 overflow-hidden">
                       <div
                         className="h-full transition-all duration-500"
                         style={{
-                          width: `${isUPS ? dev.batteryPct || 100 : 70}%`,
+                          width: isUPS
+                            ? hasBatt && dev.batteryPct !== undefined
+                              ? `${dev.batteryPct}%`
+                              : '0%'
+                            : hasTemp || dev.isSimulated
+                            ? '70%'
+                            : '0%',
                           backgroundColor: isUPS
                             ? dev.batteryPct && dev.batteryPct < 20
                               ? '#ef4444'
@@ -326,11 +427,16 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
                 )}
               </div>
 
-              {/* Lab simulation action buttons footer */}
-              <div className="border-t theme-border pt-3 mt-4 flex items-center justify-between gap-2 text-xs">
-                <span className="text-[11px] theme-text-dim font-mono">
-                  Diagnostics & Test Triggers:
-                </span>
+              {/* Footer with Diagnostics & Lab Simulation Triggers */}
+              <div className="border-t theme-border pt-3 mt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <button
+                  onClick={() => setDiagDeviceId(dev.id)}
+                  title="Inspect SNMP connection status, latency, last error, and per-OID responses"
+                  className="px-2 py-1 rounded font-mono text-[11px] border theme-border theme-card theme-text-muted hover:theme-text-main hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Activity className="w-3 h-3" style={{ color: theme.previewHex }} />
+                  <span>Diagnostics</span>
+                </button>
                 <div className="flex items-center gap-1.5">
                   <button
                     onClick={() => onTriggerLabEvent(dev.id, 'toggle_mains')}
@@ -360,6 +466,15 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
           );
         })}
       </div>
+
+      {activeDiagDevice && (
+        <DeviceDiagnosticsModal
+          device={activeDiagDevice}
+          onClose={() => setDiagDeviceId(null)}
+          onOpenInProbe={onOpenInProbe}
+          onDiagnosticUpdated={onRefreshTelemetry}
+        />
+      )}
     </div>
   );
 };

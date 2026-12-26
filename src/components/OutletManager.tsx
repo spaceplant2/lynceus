@@ -93,16 +93,7 @@ export const OutletManager: React.FC<OutletManagerProps> = ({
     <div className="space-y-6">
       {/* 1. Header & Filter Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b theme-border pb-4">
-        <div>
-          <h2 className="text-base font-semibold theme-text-main tracking-tight">Remote Outlet Management</h2>
-          <div className="text-xs theme-text-muted mt-0.5 flex items-center gap-2 font-mono">
-            <span>Switched Rack PDUs & UPS Banks</span>
-            <span aria-hidden="true" className="theme-text-dim">·</span>
-            <span>SNMP SET Execution</span>
-            <span aria-hidden="true" className="theme-text-dim">·</span>
-            <span>Safety Interlock Protection</span>
-          </div>
-        </div>
+        <h2 className="text-base font-semibold theme-text-main tracking-tight">Remote Outlet Management</h2>
 
         {/* Device selector */}
         <div className="flex items-center gap-2">

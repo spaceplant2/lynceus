@@ -65,7 +65,7 @@ export const Header: React.FC<HeaderProps> = ({
     { id: 'telemetry', label: 'Telemetry' },
     { id: 'yaml', label: 'YAML Config' },
     { id: 'vault', label: 'Vault' },
-    { id: 'docker', label: 'Docker & Tools' },
+    { id: 'docker', label: 'Tools' },
   ];
 
   return (

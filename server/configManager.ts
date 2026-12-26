@@ -123,7 +123,7 @@ settings:
     highTempCelsius: 38
     lowVoltageVac: 108
     highVoltageVac: 128
-  allowLabSimulationFallback: true
+  allowLabSimulationFallback: false
 `;
       fs.writeFileSync(settingsPath, defaultSettings, 'utf-8');
     }
@@ -171,7 +171,6 @@ profiles:
     deviceType: pdu
     oids:
       totalCurrentAmps: "1.3.6.1.4.1.318.1.1.12.2.3.1.1.2.1"
-      inputVoltage: "1.3.6.1.4.1.318.1.1.12.1.1.0"
       totalPowerWatts: "1.3.6.1.4.1.318.1.1.12.1.16.0"
       outletStatusBaseOid: "1.3.6.1.4.1.318.1.1.4.4.2.1.3"
       outletControlBaseOid: "1.3.6.1.4.1.318.1.1.4.4.2.1.3"
@@ -308,6 +307,8 @@ devices:
           host: d.host ? String(d.host).trim() : '127.0.0.1',
           port: Number(d.port) || 161,
           snmpVersion: (d.snmpVersion === '1' || d.snmpVersion === '3') ? d.snmpVersion : '2c',
+          community: typeof d.community === 'string' ? d.community.trim() : d.community,
+          credentialId: typeof d.credentialId === 'string' ? d.credentialId.trim() : d.credentialId,
           profile: d.profile ? String(d.profile).trim() : (d.type === 'pdu' ? 'apc-switched-pdu' : 'apc-powernet-ups'),
           outlets: Array.isArray(d.outlets)
             ? d.outlets.map((o, oIdx) => ({
@@ -320,6 +321,23 @@ devices:
             : [],
         });
       }
+
+      const rawProfiles = Array.isArray(profilesParsed?.profiles) ? profilesParsed.profiles : [];
+      const sanitizedProfiles: OidProfile[] = rawProfiles.map((p) => {
+        const normalizedOids: OidProfile['oids'] = {};
+        if (p?.oids && typeof p.oids === 'object') {
+          for (const [k, v] of Object.entries(p.oids)) {
+            if (typeof v === 'string') {
+              normalizedOids[k] = v.trim().replace(/^\.+/, '');
+            }
+          }
+        }
+        return {
+          ...p,
+          id: String(p.id).trim(),
+          oids: normalizedOids,
+        };
+      });
 
       const config: AppConfig = {
         version: 1,
@@ -335,9 +353,9 @@ devices:
             lowVoltageVac: settingsParsed?.settings?.alertThresholds?.lowVoltageVac ?? 108,
             highVoltageVac: settingsParsed?.settings?.alertThresholds?.highVoltageVac ?? 128,
           },
-          allowLabSimulationFallback: settingsParsed?.settings?.allowLabSimulationFallback ?? true,
+          allowLabSimulationFallback: settingsParsed?.settings?.allowLabSimulationFallback ?? false,
         },
-        profiles: profilesParsed?.profiles || [],
+        profiles: sanitizedProfiles,
         devices: sanitizedDevices,
       };
 

@@ -12,16 +12,45 @@ import {
   Layers,
   HelpCircle,
   Lock,
-  Key
+  Key,
+  RefreshCw,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle
 } from 'lucide-react';
-import { SnmpTestRequest, SnmpTestResult, DockerInfo } from '../types/power.ts';
+import { SnmpTestRequest, SnmpTestResult, DockerInfo, DeviceDiagnostics } from '../types/power.ts';
 import { useTheme } from '../context/ThemeContext.tsx';
 
-export const DockerAndTools: React.FC = () => {
-  const { theme, mode } = useTheme();
+interface ProbeDeviceMeta {
+  id: string;
+  name: string;
+  type: 'ups' | 'pdu';
+  host: string;
+  port: number;
+  snmpVersion: '1' | '2c' | '3';
+  profile: string;
+  profileName: string;
+  hasInlineCredential: boolean;
+  hasVaultCredential: boolean;
+  oids: Array<{ key: string; oid: string }>;
+}
+
+interface DockerAndToolsProps {
+  initialDeviceId?: string;
+}
+
+export const DockerAndTools: React.FC<DockerAndToolsProps> = ({ initialDeviceId }) => {
+  const { theme } = useTheme();
   const [dockerInfo, setDockerInfo] = useState<DockerInfo | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [deployMethod, setDeployMethod] = useState<'run' | 'compose' | 'source'>('compose');
+
+  // Configured device selector state (metadata only, never contains secrets)
+  const [deviceMetaList, setDeviceMetaList] = useState<ProbeDeviceMeta[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
+  const [isTestingAll, setIsTestingAll] = useState<boolean>(false);
+  const [batchResult, setBatchResult] = useState<DeviceDiagnostics | null>(null);
+  const [batchError, setBatchError] = useState<string | null>(null);
 
   // SNMP Probe Form State
   const [testHost, setTestHost] = useState<string>('127.0.0.1');
@@ -42,6 +71,22 @@ export const DockerAndTools: React.FC = () => {
   const [isTesting, setIsTesting] = useState<boolean>(false);
   const [testResult, setTestResult] = useState<SnmpTestResult | null>(null);
 
+  const applyDeviceSelection = (deviceId: string, list: ProbeDeviceMeta[]) => {
+    setSelectedDeviceId(deviceId);
+    setBatchResult(null);
+    setBatchError(null);
+    const dev = list.find((d) => d.id === deviceId);
+    if (!dev) return;
+    setTestHost(dev.host);
+    setTestPort(dev.port);
+    setTestVersion(dev.snmpVersion);
+    if (dev.oids.length > 0) {
+      setTestOid(dev.oids[0].oid);
+    } else {
+      setTestOid('1.3.6.1.2.1.1.1.0');
+    }
+  };
+
   useEffect(() => {
     fetch('/api/docker/info')
       .then((res) => {
@@ -53,7 +98,47 @@ export const DockerAndTools: React.FC = () => {
         if (data) setDockerInfo(data);
       })
       .catch((err) => console.warn('Failed to load docker info:', err));
-  }, []);
+
+    fetch('/api/devices/meta')
+      .then((res) => {
+        if (!res.ok) return null;
+        const ct = res.headers.get('content-type') || '';
+        return ct.includes('application/json') ? res.json() : null;
+      })
+      .then((data) => {
+        if (data && Array.isArray(data.devices)) {
+          setDeviceMetaList(data.devices);
+          if (initialDeviceId) {
+            applyDeviceSelection(initialDeviceId, data.devices);
+          }
+        }
+      })
+      .catch((err) => console.warn('Failed to load device metadata:', err));
+  }, [initialDeviceId]);
+
+  const selectedDeviceMeta = deviceMetaList.find((d) => d.id === selectedDeviceId) || null;
+
+  const handleTestAllDeviceOids = async () => {
+    if (!selectedDeviceId) return;
+    setIsTestingAll(true);
+    setBatchResult(null);
+    setBatchError(null);
+    try {
+      const res = await fetch(`/api/diagnostics/${encodeURIComponent(selectedDeviceId)}/run`, {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (res.ok && data.diagnostics) {
+        setBatchResult(data.diagnostics);
+      } else {
+        setBatchError(data.error || 'Failed to test configured device OIDs.');
+      }
+    } catch (err: unknown) {
+      setBatchError((err as Error).message || 'Network request failed.');
+    } finally {
+      setIsTestingAll(false);
+    }
+  };
 
   const handleCopy = (text: string, key: string) => {
     navigator.clipboard.writeText(text);
@@ -119,18 +204,9 @@ export const DockerAndTools: React.FC = () => {
     <div className="space-y-6">
       {/* 1. Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b theme-border pb-4">
-        <div>
-          <h2 className="text-base font-semibold theme-text-main tracking-tight">
-            Docker Deployment & Diagnostic Tools
-          </h2>
-          <div className="text-xs theme-text-muted mt-0.5 flex items-center gap-2 font-mono">
-            <span>Containerized Production Runner</span>
-            <span aria-hidden="true" className="theme-text-dim">·</span>
-            <span>Persistent YAML & SQLite Volumes</span>
-            <span aria-hidden="true" className="theme-text-dim">·</span>
-            <span>Ad-Hoc SNMP v1/v2c/v3 Probe</span>
-          </div>
-        </div>
+        <h2 className="text-base font-semibold theme-text-main tracking-tight">
+          Diagnostic Tools & Docker Deployment
+        </h2>
 
         <div className="flex items-center gap-2">
           <a
@@ -143,7 +219,386 @@ export const DockerAndTools: React.FC = () => {
         </div>
       </div>
 
-      {/* 2. Self-Hosting Docker Instructions */}
+      {/* 2. Live SNMP Probe Tool */}
+      <div className="p-5 border theme-border rounded theme-card space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 theme-text-main font-semibold text-sm">
+            <Activity className="w-4 h-4" style={{ color: theme.previewHex }} />
+            <span>Ad-Hoc SNMP OID Query Probe (v1 / v2c / v3)</span>
+          </div>
+          <span className="text-xs font-mono theme-text-dim">Direct UDP Poller</span>
+        </div>
+
+        <p className="text-xs theme-text-muted leading-relaxed">
+          Test any target IP address and OID directly without editing configuration first. Enter the IP, port,
+          community string or v3 credentials, and OID to verify live network reachability and inspect returned ASN.1 values.
+        </p>
+
+        {/* Configured Device Selector */}
+        {deviceMetaList.length > 0 && (
+          <div className="p-3 theme-card-subtle rounded border theme-border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-1">
+              <label className="theme-text-muted font-medium whitespace-nowrap">
+                Load from Configured Device:
+              </label>
+              <select
+                value={selectedDeviceId}
+                onChange={(e) => applyDeviceSelection(e.target.value, deviceMetaList)}
+                className="flex-1 max-w-md theme-input border theme-border rounded px-2.5 py-1.5 theme-text-main font-mono focus:outline-none cursor-pointer"
+              >
+                <option value="">Manual entry (ad-hoc target)</option>
+                {deviceMetaList.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({d.host}:{d.port} · v{d.snmpVersion})
+                  </option>
+                ))}
+              </select>
+            </div>
+            {selectedDeviceMeta && (
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-mono theme-text-dim">
+                  {selectedDeviceMeta.oids.length} profile OIDs
+                </span>
+                <button
+                  type="button"
+                  disabled={isTestingAll}
+                  onClick={handleTestAllDeviceOids}
+                  className={`px-3 py-1.5 rounded text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${theme.primaryButtonClass} ${
+                    isTestingAll ? 'opacity-60 cursor-not-allowed' : ''
+                  }`}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isTestingAll ? 'animate-spin' : ''}`} />
+                  <span>{isTestingAll ? 'Testing All...' : 'Test All Device OIDs'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {selectedDeviceMeta && (
+          <p className="text-[11px] font-mono theme-text-dim">
+            Loaded target details from <strong className="theme-text-main">{selectedDeviceMeta.name}</strong> ({selectedDeviceMeta.profileName}). Clicking <strong className="theme-text-main">Test All Device OIDs</strong> uses the server&apos;s configured credential without exposing it here; for a manual single-OID query below, enter your community string override.
+          </p>
+        )}
+
+        {/* Test Form */}
+        <form onSubmit={handleRunSnmpTest} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+            <div>
+              <label className="theme-text-muted block mb-1 font-medium">Target Host / IP:</label>
+              <input
+                type="text"
+                value={testHost}
+                onChange={(e) => setTestHost(e.target.value)}
+                placeholder="192.168.1.100"
+                className="w-full theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="theme-text-muted block mb-1 font-medium">SNMP Port:</label>
+              <input
+                type="number"
+                value={testPort}
+                onChange={(e) => setTestPort(parseInt(e.target.value, 10))}
+                className="w-full theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="theme-text-muted block mb-1 font-medium">SNMP Protocol Version:</label>
+              <select
+                value={testVersion}
+                onChange={(e) => setTestVersion(e.target.value as '1' | '2c' | '3')}
+                className="w-full theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none cursor-pointer"
+              >
+                <option value="2c">v2c (Standard Community)</option>
+                <option value="3">v3 (Encrypted USM AuthPriv)</option>
+                <option value="1">v1 (Legacy)</option>
+              </select>
+            </div>
+            <div>
+              {testVersion !== '3' ? (
+                <>
+                  <label className="theme-text-muted block mb-1 font-medium">Community String:</label>
+                  <input
+                    type="text"
+                    value={testCommunity}
+                    onChange={(e) => setTestCommunity(e.target.value)}
+                    placeholder="public"
+                    className="w-full theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none"
+                  />
+                </>
+              ) : (
+                <>
+                  <label className="theme-text-muted block mb-1 font-medium">v3 Security Level:</label>
+                  <select
+                    value={v3Level}
+                    onChange={(e) => setV3Level(e.target.value as 'noAuthNoPriv' | 'authNoPriv' | 'authPriv')}
+                    className="w-full theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none cursor-pointer"
+                  >
+                    <option value="authPriv">authPriv (Auth+Priv)</option>
+                    <option value="authNoPriv">authNoPriv</option>
+                    <option value="noAuthNoPriv">noAuthNoPriv</option>
+                  </select>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* SNMP v3 fields if version 3 */}
+          {testVersion === '3' && (
+            <div className="p-3 theme-card-subtle rounded border theme-border grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+              <div>
+                <label className="theme-text-muted block mb-1 font-medium">v3 Username:</label>
+                <input
+                  type="text"
+                  value={v3User}
+                  onChange={(e) => setV3User(e.target.value)}
+                  className="w-full theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="theme-text-muted block mb-1 font-medium">Auth Protocol / Passphrase:</label>
+                <div className="flex gap-1">
+                  <select
+                    value={v3AuthProto}
+                    onChange={(e) => setV3AuthProto(e.target.value as 'sha' | 'md5')}
+                    className="theme-input border theme-border rounded px-2 py-1.5 theme-text-main font-mono text-[11px] cursor-pointer"
+                  >
+                    <option value="sha">SHA</option>
+                    <option value="md5">MD5</option>
+                  </select>
+                  <input
+                    type="password"
+                    value={v3AuthKey}
+                    onChange={(e) => setV3AuthKey(e.target.value)}
+                    placeholder="Auth key"
+                    className="flex-1 theme-input border theme-border rounded px-2 py-1.5 theme-text-main font-mono text-[11px] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="theme-text-muted block mb-1 font-medium">Priv Protocol / Passphrase:</label>
+                <div className="flex gap-1">
+                  <select
+                    value={v3PrivProto}
+                    onChange={(e) => setV3PrivProto(e.target.value as 'aes' | 'des')}
+                    className="theme-input border theme-border rounded px-2 py-1.5 theme-text-main font-mono text-[11px] cursor-pointer"
+                  >
+                    <option value="aes">AES</option>
+                    <option value="des">DES</option>
+                  </select>
+                  <input
+                    type="password"
+                    value={v3PrivKey}
+                    onChange={(e) => setV3PrivKey(e.target.value)}
+                    placeholder="Priv key"
+                    className="flex-1 theme-input border theme-border rounded px-2 py-1.5 theme-text-main font-mono text-[11px] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="theme-text-muted block mb-1 font-medium">v3 Context (Optional):</label>
+                <input
+                  type="text"
+                  value={v3Context}
+                  onChange={(e) => setV3Context(e.target.value)}
+                  placeholder="Context"
+                  className="w-full theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="text-xs">
+            <div className="flex items-center justify-between mb-1">
+              <label className="theme-text-muted font-medium">Object Identifier (OID):</label>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] theme-text-dim">Preset:</span>
+                <select
+                  onChange={(e) => {
+                    if (e.target.value) setTestOid(e.target.value);
+                  }}
+                  defaultValue=""
+                  className="theme-card-subtle border theme-border text-[11px] rounded px-2 py-0.5 font-mono focus:outline-none cursor-pointer"
+                  style={{ color: theme.previewHex }}
+                >
+                  <option value="" disabled>Select OID...</option>
+                  {selectedDeviceMeta && selectedDeviceMeta.oids.length > 0 && (
+                    <optgroup label={`${selectedDeviceMeta.name} Profile`}>
+                      {selectedDeviceMeta.oids.map((p) => (
+                        <option key={`${selectedDeviceMeta.id}-${p.key}`} value={p.oid}>
+                          {p.key} ({p.oid})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="Standard Presets">
+                    {quickOidPresets.map((p, idx) => (
+                      <option key={idx} value={p.oid}>
+                        {p.label} ({p.oid})
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={testOid}
+                onChange={(e) => setTestOid(e.target.value)}
+                placeholder="1.3.6.1.2.1.1.1.0"
+                className="flex-1 theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={isTesting}
+                className={`px-4 py-1.5 rounded text-xs transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${theme.primaryButtonClass}`}
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{isTesting ? 'Querying...' : 'Query OID'}</span>
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {/* Test Result Display */}
+        {testResult && (
+          <div
+            className={`p-4 rounded border text-xs font-mono space-y-2 ${
+              testResult.success
+                ? 'theme-card-subtle border-emerald-500/40'
+                : 'bg-rose-500/10 border-rose-500/40 text-rose-800 dark:text-rose-200'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-semibold theme-text-main flex items-center gap-1.5">
+                {testResult.success ? (
+                  <Check className="w-4 h-4 text-emerald-500" />
+                ) : (
+                  <Activity className="w-4 h-4 text-rose-500" />
+                )}
+                <span>{testResult.success ? 'SNMP Response Received' : 'Query Failed'}</span>
+              </span>
+              {testResult.responseTimeMs !== undefined && (
+                <span className="text-[11px] theme-text-dim">
+                  Latency: {testResult.responseTimeMs} ms
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-1 text-[11px]">
+              <div>
+                <span className="theme-text-dim">OID Queried: </span>
+                <span style={{ color: theme.previewHex }} className="font-semibold">{testResult.oid}</span>
+              </div>
+              {testResult.type && (
+                <div>
+                  <span className="theme-text-dim">ASN.1 Type: </span>
+                  <span className="text-amber-600 dark:text-amber-300 font-semibold">{testResult.type}</span>
+                </div>
+              )}
+              {testResult.value !== undefined && (
+                <div>
+                  <span className="theme-text-dim">Value Returned: </span>
+                  <span className="theme-text-main font-bold theme-card px-2 py-0.5 rounded border theme-border">
+                    {testResult.value}
+                  </span>
+                </div>
+              )}
+              {testResult.error && (
+                <div>
+                  <span className="text-rose-500">Error: </span>
+                  <span>{testResult.error}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        {/* Batch All-OID Test Result Table */}
+        {batchError && (
+          <div className="p-3 rounded border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200 text-xs font-mono flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />
+            <span>{batchError}</span>
+          </div>
+        )}
+
+        {batchResult && (
+          <div className="border theme-border rounded overflow-hidden text-xs font-mono">
+            <div className="px-4 py-2.5 theme-card-subtle border-b theme-border flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {batchResult.pollStatus === 'online' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                ) : batchResult.pollStatus === 'partial' ? (
+                  <AlertTriangle className="w-4 h-4 text-amber-500" />
+                ) : (
+                  <XCircle className="w-4 h-4 text-rose-500" />
+                )}
+                <span className="font-semibold theme-text-main">
+                  Batch Check: {batchResult.deviceName} — {batchResult.pollStatus.toUpperCase()}
+                </span>
+              </div>
+              <span className="text-[11px] theme-text-dim">
+                {batchResult.oidResults.filter((r) => r.status === 'ok').length}/{batchResult.oidResults.length} OIDs OK · {batchResult.lastLatencyMs ?? '--'} ms
+              </span>
+            </div>
+
+            {batchResult.reachabilityCheck && (
+              <div className="px-4 py-2 border-b theme-border bg-slate-500/5 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                <span className="theme-text-muted truncate">
+                  sysDescr: {batchResult.reachabilityCheck.ok
+                    ? String(batchResult.reachabilityCheck.value ?? '')
+                    : batchResult.reachabilityCheck.error || 'Unreachable'}
+                </span>
+                <span className={batchResult.reachabilityCheck.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
+                  {batchResult.reachabilityCheck.ok ? 'REACHABLE' : 'UNREACHABLE'}
+                </span>
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[11px]">
+                <thead>
+                  <tr className="border-b theme-border theme-card-subtle theme-text-dim uppercase text-[10px]">
+                    <th className="py-2 px-3">Key</th>
+                    <th className="py-2 px-3">OID</th>
+                    <th className="py-2 px-3">Status</th>
+                    <th className="py-2 px-3">Type</th>
+                    <th className="py-2 px-3">Value / Error</th>
+                    <th className="py-2 px-3 text-right">Mapped</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y theme-border">
+                  {batchResult.oidResults.map((row) => (
+                    <tr key={`batch-${row.key}-${row.oid}`}>
+                      <td className="py-2 px-3 theme-text-main font-medium whitespace-nowrap">{row.key}</td>
+                      <td className="py-2 px-3 theme-text-muted whitespace-nowrap">{row.oid}</td>
+                      <td className="py-2 px-3 whitespace-nowrap">
+                        <span className={row.status === 'ok' ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : row.status === 'skipped' ? 'theme-text-dim' : 'text-rose-600 dark:text-rose-400 font-semibold'}>
+                          {row.status.toUpperCase()}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 text-amber-600 dark:text-amber-300 whitespace-nowrap">{row.asnType || '--'}</td>
+                      <td className="py-2 px-3 break-all">
+                        {row.status === 'ok' ? (
+                          <span className="theme-text-main">{row.rawValue !== undefined ? String(row.rawValue) : '--'}</span>
+                        ) : (
+                          <span className={row.status === 'skipped' ? 'theme-text-dim' : 'text-rose-600 dark:text-rose-400'}>{row.error || 'Error'}</span>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-right theme-text-main whitespace-nowrap">
+                        {row.mappedValue !== undefined ? String(row.mappedValue) : '--'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 3. Self-Hosting Docker Instructions */}
       <div className="theme-card border theme-border rounded p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 theme-text-main font-semibold text-sm">
@@ -311,246 +766,6 @@ http://<your-server-ip>:3000`}
             </li>
           </ul>
         </div>
-      </div>
-
-      {/* 3. Live SNMP Probe Tool */}
-      <div className="p-5 border theme-border rounded theme-card space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 theme-text-main font-semibold text-sm">
-            <Activity className="w-4 h-4" style={{ color: theme.previewHex }} />
-            <span>Ad-Hoc SNMP OID Query Probe (v1 / v2c / v3)</span>
-          </div>
-          <span className="text-xs font-mono theme-text-dim">Direct UDP Poller</span>
-        </div>
-
-        <p className="text-xs theme-text-muted leading-relaxed">
-          Test any target IP address and OID directly without editing configuration first. Enter the IP, port,
-          community string or v3 credentials, and OID to verify live network reachability and inspect returned ASN.1 values.
-        </p>
-
-        {/* Test Form */}
-        <form onSubmit={handleRunSnmpTest} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-            <div>
-              <label className="theme-text-muted block mb-1 font-medium">Target Host / IP:</label>
-              <input
-                type="text"
-                value={testHost}
-                onChange={(e) => setTestHost(e.target.value)}
-                placeholder="192.168.1.100"
-                className="w-full theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="theme-text-muted block mb-1 font-medium">SNMP Port:</label>
-              <input
-                type="number"
-                value={testPort}
-                onChange={(e) => setTestPort(parseInt(e.target.value, 10))}
-                className="w-full theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="theme-text-muted block mb-1 font-medium">SNMP Protocol Version:</label>
-              <select
-                value={testVersion}
-                onChange={(e) => setTestVersion(e.target.value as '1' | '2c' | '3')}
-                className="w-full theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none cursor-pointer"
-              >
-                <option value="2c">v2c (Standard Community)</option>
-                <option value="3">v3 (Encrypted USM AuthPriv)</option>
-                <option value="1">v1 (Legacy)</option>
-              </select>
-            </div>
-            <div>
-              {testVersion !== '3' ? (
-                <>
-                  <label className="theme-text-muted block mb-1 font-medium">Community String:</label>
-                  <input
-                    type="text"
-                    value={testCommunity}
-                    onChange={(e) => setTestCommunity(e.target.value)}
-                    placeholder="public"
-                    className="w-full theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none"
-                  />
-                </>
-              ) : (
-                <>
-                  <label className="theme-text-muted block mb-1 font-medium">v3 Security Level:</label>
-                  <select
-                    value={v3Level}
-                    onChange={(e) => setV3Level(e.target.value as 'noAuthNoPriv' | 'authNoPriv' | 'authPriv')}
-                    className="w-full theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none cursor-pointer"
-                  >
-                    <option value="authPriv">authPriv (Auth+Priv)</option>
-                    <option value="authNoPriv">authNoPriv</option>
-                    <option value="noAuthNoPriv">noAuthNoPriv</option>
-                  </select>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* SNMP v3 fields if version 3 */}
-          {testVersion === '3' && (
-            <div className="p-3 theme-card-subtle rounded border theme-border grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-              <div>
-                <label className="theme-text-muted block mb-1 font-medium">v3 Username:</label>
-                <input
-                  type="text"
-                  value={v3User}
-                  onChange={(e) => setV3User(e.target.value)}
-                  className="w-full theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="theme-text-muted block mb-1 font-medium">Auth Protocol / Passphrase:</label>
-                <div className="flex gap-1">
-                  <select
-                    value={v3AuthProto}
-                    onChange={(e) => setV3AuthProto(e.target.value as 'sha' | 'md5')}
-                    className="theme-input border theme-border rounded px-2 py-1.5 theme-text-main font-mono text-[11px] cursor-pointer"
-                  >
-                    <option value="sha">SHA</option>
-                    <option value="md5">MD5</option>
-                  </select>
-                  <input
-                    type="password"
-                    value={v3AuthKey}
-                    onChange={(e) => setV3AuthKey(e.target.value)}
-                    placeholder="Auth key"
-                    className="flex-1 theme-input border theme-border rounded px-2 py-1.5 theme-text-main font-mono text-[11px] focus:outline-none"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="theme-text-muted block mb-1 font-medium">Priv Protocol / Passphrase:</label>
-                <div className="flex gap-1">
-                  <select
-                    value={v3PrivProto}
-                    onChange={(e) => setV3PrivProto(e.target.value as 'aes' | 'des')}
-                    className="theme-input border theme-border rounded px-2 py-1.5 theme-text-main font-mono text-[11px] cursor-pointer"
-                  >
-                    <option value="aes">AES</option>
-                    <option value="des">DES</option>
-                  </select>
-                  <input
-                    type="password"
-                    value={v3PrivKey}
-                    onChange={(e) => setV3PrivKey(e.target.value)}
-                    placeholder="Priv key"
-                    className="flex-1 theme-input border theme-border rounded px-2 py-1.5 theme-text-main font-mono text-[11px] focus:outline-none"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="theme-text-muted block mb-1 font-medium">v3 Context (Optional):</label>
-                <input
-                  type="text"
-                  value={v3Context}
-                  onChange={(e) => setV3Context(e.target.value)}
-                  placeholder="Context"
-                  className="w-full theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none"
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="text-xs">
-            <div className="flex items-center justify-between mb-1">
-              <label className="theme-text-muted font-medium">Object Identifier (OID):</label>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] theme-text-dim">Preset:</span>
-                <select
-                  onChange={(e) => {
-                    if (e.target.value) setTestOid(e.target.value);
-                  }}
-                  defaultValue=""
-                  className="theme-card-subtle border theme-border text-[11px] rounded px-2 py-0.5 font-mono focus:outline-none cursor-pointer"
-                  style={{ color: theme.previewHex }}
-                >
-                  <option value="" disabled>Select standard OID...</option>
-                  {quickOidPresets.map((p, idx) => (
-                    <option key={idx} value={p.oid}>
-                      {p.label} ({p.oid})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={testOid}
-                onChange={(e) => setTestOid(e.target.value)}
-                placeholder="1.3.6.1.2.1.1.1.0"
-                className="flex-1 theme-input border theme-border rounded px-3 py-1.5 theme-text-main font-mono focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={isTesting}
-                className={`px-4 py-1.5 rounded text-xs transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${theme.primaryButtonClass}`}
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>{isTesting ? 'Querying...' : 'Query OID'}</span>
-              </button>
-            </div>
-          </div>
-        </form>
-
-        {/* Test Result Display */}
-        {testResult && (
-          <div
-            className={`p-4 rounded border text-xs font-mono space-y-2 ${
-              testResult.success
-                ? 'theme-card-subtle border-emerald-500/40'
-                : 'bg-rose-500/10 border-rose-500/40 text-rose-800 dark:text-rose-200'
-            }`}
-          >
-            <div className="flex items-center justify-between">
-              <span className="font-semibold theme-text-main flex items-center gap-1.5">
-                {testResult.success ? (
-                  <Check className="w-4 h-4 text-emerald-500" />
-                ) : (
-                  <Activity className="w-4 h-4 text-rose-500" />
-                )}
-                <span>{testResult.success ? 'SNMP Response Received' : 'Query Failed'}</span>
-              </span>
-              {testResult.responseTimeMs !== undefined && (
-                <span className="text-[11px] theme-text-dim">
-                  Latency: {testResult.responseTimeMs} ms
-                </span>
-              )}
-            </div>
-
-            <div className="space-y-1 text-[11px]">
-              <div>
-                <span className="theme-text-dim">OID Queried: </span>
-                <span style={{ color: theme.previewHex }} className="font-semibold">{testResult.oid}</span>
-              </div>
-              {testResult.type && (
-                <div>
-                  <span className="theme-text-dim">ASN.1 Type: </span>
-                  <span className="text-amber-600 dark:text-amber-300 font-semibold">{testResult.type}</span>
-                </div>
-              )}
-              {testResult.value !== undefined && (
-                <div>
-                  <span className="theme-text-dim">Value Returned: </span>
-                  <span className="theme-text-main font-bold theme-card px-2 py-0.5 rounded border theme-border">
-                    {testResult.value}
-                  </span>
-                </div>
-              )}
-              {testResult.error && (
-                <div>
-                  <span className="text-rose-500">Error: </span>
-                  <span>{testResult.error}</span>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

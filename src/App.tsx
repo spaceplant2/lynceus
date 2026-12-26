@@ -16,6 +16,7 @@ export default function App() {
   const { theme } = useTheme();
   const [activeTab, setActiveTab] = useState<string>('overview');
   const [selectedOutletDeviceId, setSelectedOutletDeviceId] = useState<string | undefined>();
+  const [selectedProbeDeviceId, setSelectedProbeDeviceId] = useState<string | undefined>();
   const [telemetry, setTelemetry] = useState<DeviceTelemetry[]>([]);
   const [alerts, setAlerts] = useState<DashboardAlert[]>([]);
   const [alertsDrawerOpen, setAlertsDrawerOpen] = useState<boolean>(false);
@@ -167,6 +168,12 @@ export default function App() {
     setActiveTab('outlets');
   };
 
+  // Navigate to Docker & Tools SNMP Probe pre-loaded with target device
+  const handleOpenInProbe = (deviceId: string) => {
+    setSelectedProbeDeviceId(deviceId);
+    setActiveTab('docker');
+  };
+
   const criticalCount = alerts.filter((a) => !a.acknowledged && a.severity === 'critical').length;
   const warningCount = alerts.filter((a) => !a.acknowledged && a.severity === 'warning').length;
 
@@ -212,6 +219,8 @@ export default function App() {
                 telemetry={telemetry}
                 onTriggerLabEvent={handleTriggerLabEvent}
                 onNavigateToOutlets={handleNavigateToOutlets}
+                onOpenInProbe={handleOpenInProbe}
+                onRefreshTelemetry={fetchTelemetryAndAlerts}
               />
             )}
 
@@ -231,25 +240,21 @@ export default function App() {
 
             {activeTab === 'vault' && <VaultSecurity />}
 
-            {activeTab === 'docker' && <DockerAndTools />}
+            {activeTab === 'docker' && (
+              <DockerAndTools initialDeviceId={selectedProbeDeviceId} />
+            )}
           </>
         )}
       </main>
 
       {/* 4. Quiet Production Footer */}
       <footer className="border-t theme-border theme-card py-4 text-xs theme-text-muted transition-colors">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 font-mono text-[11px]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-2 font-mono text-[11px]">
           <div className="flex items-center gap-2">
             <span className={`w-1.5 h-1.5 rounded-full inline-block ${theme.brandDotClass}`} />
             <span className="theme-text-main font-semibold">Lynceus SNMP Power Monitor</span>
-            <span aria-hidden="true" className="theme-text-dim">·</span>
-            <span>Private LAN Infrastructure</span>
           </div>
-          <div className="flex items-center gap-3">
-            <span>RFC 1628 & APC PowerNet</span>
-            <span aria-hidden="true" className="theme-text-dim">·</span>
-            <span>Docker Ready</span>
-          </div>
+          <span className="theme-text-dim">v{__APP_VERSION__}</span>
         </div>
       </footer>
     </div>

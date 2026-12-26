@@ -118,6 +118,17 @@ jobs:
             type=semver,pattern={{major}}
             type=sha,format=short
 
+      - name: Determine application version
+        id: appver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_VER="${GITHUB_REF_NAME#v}"
+          else
+            RAW_VER=$(node -p "require('./package.json').version")
+          fi
+          echo "version=${RAW_VER}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved APP_VERSION=${RAW_VER}"
+
       - name: Build and push multi-arch Docker image
         uses: docker/build-push-action@v7
         with:
@@ -127,6 +138,8 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ steps.appver.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

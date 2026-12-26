@@ -108,7 +108,7 @@ export interface MetricDataPoint {
 
 export type PowerState = 'normal' | 'on_battery' | 'low_battery' | 'overload' | 'bypass' | 'offline' | 'warning' | 'connecting';
 
-export type PollStatus = 'connecting' | 'online' | 'partial' | 'offline' | 'simulated';
+export type PollStatus = 'connecting' | 'online' | 'partial' | 'ping_only' | 'offline' | 'simulated';
 
 export type CredentialSource = 'inline' | 'vault' | 'missing_fallback';
 
@@ -147,6 +147,13 @@ export interface DeviceDiagnostics {
     latencyMs?: number;
     checkedAt: number;
   };
+  pingCheck?: {
+    ok: boolean;
+    latencyMs?: number;
+    error?: string;
+    checkedAt: number;
+    skipped?: boolean;
+  };
   oidResults: DiagnosticOidResult[];
 }
 
@@ -165,6 +172,11 @@ export interface DeviceTelemetry {
   
   // Diagnostic metadata
   pollStatus?: PollStatus;
+  snmpReachable?: boolean;
+  pingReachable?: boolean | null;
+  pingLatencyMs?: number;
+  pingError?: string;
+  sysDescr?: string;
   lastError?: string;
   lastLatencyMs?: number;
   hasLiveReading?: boolean;

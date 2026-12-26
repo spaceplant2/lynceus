@@ -1,4 +1,5 @@
 import snmp from 'net-snmp';
+import { execFile } from 'child_process';
 import {
   AppConfig,
   DeviceConfig,
@@ -593,11 +594,188 @@ export class SnmpEngine {
     };
   }
 
+  private async runGenericSnmpCheck(
+    dev: DeviceConfig,
+    timeoutMs: number = 2500,
+    retries: number = 0
+  ): Promise<{
+    ok: boolean;
+    oid: string;
+    value?: string | number;
+    error?: string;
+    latencyMs: number;
+    checkedAt: number;
+  }> {
+    const candidates = ['1.3.6.1.2.1.1.1.0', '1.3.6.1.2.1.1.3.0']; // sysDescr.0, fallback sysUpTime.0
+    const checkedAt = Date.now();
+    let lastError = 'No response';
+    let lastOid = candidates[0];
+    let totalLatency = 0;
+
+    for (const oid of candidates) {
+      lastOid = oid;
+      const res = await this.snmpGet(dev, [oid], timeoutMs, retries);
+      totalLatency = Math.max(totalLatency, res.latencyMs);
+
+      if (!res.error && res.varbinds.length > 0 && !isVarbindError(res.varbinds[0])) {
+        return {
+          ok: true,
+          oid,
+          value: formatVarbindValue(res.varbinds[0].value),
+          latencyMs: res.latencyMs,
+          checkedAt,
+        };
+      }
+
+      if (res.error) {
+        lastError = res.error.message || 'SNMP query error';
+        // Bail immediately on host timeout instead of doubling wait time
+        if (lastError.toLowerCase().includes('timed out')) {
+          break;
+        }
+      } else if (res.varbinds.length > 0) {
+        lastError = getVarbindTypeName(res.varbinds[0].type);
+      }
+    }
+
+    return {
+      ok: false,
+      oid: lastOid,
+      error: lastError,
+      latencyMs: totalLatency,
+      checkedAt,
+    };
+  }
+
+  private async runPingCheck(host: string): Promise<{
+    ok: boolean;
+    latencyMs?: number;
+    error?: string;
+    checkedAt: number;
+    skipped?: boolean;
+  }> {
+    const checkedAt = Date.now();
+    const target = String(host || '').trim();
+
+    if (!target || target.startsWith('-') || !/^[a-zA-Z0-9._:-]+$/.test(target)) {
+      return { ok: false, error: 'Invalid host for ICMP ping', checkedAt };
+    }
+
+    const start = Date.now();
+    return new Promise((resolve) => {
+      execFile('ping', ['-c', '1', '-W', '1', target], { timeout: 2500 }, (err, stdout, stderr) => {
+        const elapsed = Date.now() - start;
+        const output = `${stdout || ''}\n${stderr || ''}`;
+        if (!err) {
+          const match = output.match(/time[=<]\s*([0-9.]+)\s*ms/i);
+          const latencyMs = match ? Math.round(parseFloat(match[1])) : elapsed;
+          resolve({ ok: true, latencyMs, checkedAt });
+          return;
+        }
+
+        const msg = (stderr || err.message || 'No ICMP reply').trim().split('\n')[0];
+        if (
+          msg.toLowerCase().includes('operation not permitted') ||
+          msg.toLowerCase().includes('socket') ||
+          (err as NodeJS.ErrnoException).code === 'ENOENT'
+        ) {
+          resolve({
+            ok: false,
+            error: `ICMP unavailable: ${msg}`,
+            checkedAt,
+            skipped: true,
+          });
+          return;
+        }
+
+        resolve({
+          ok: false,
+          error: 'No ICMP ping response',
+          latencyMs: elapsed,
+          checkedAt,
+        });
+      });
+    });
+  }
+
   private async pollDevice(dev: DeviceConfig): Promise<void> {
     if (this.pollingInFlight.has(dev.id)) return;
     this.pollingInFlight.add(dev.id);
 
     try {
+      const credSource = this.resolveCredentialSource(dev);
+      const prevDiag = this.diagnosticsMap.get(dev.id);
+      const allowSim = this.config.settings.allowLabSimulationFallback;
+      const now = Date.now();
+
+      // Stage 1: Generic MIB-II SNMP liveness check (sysDescr.0 -> sysUpTime.0)
+      const reachabilityCheck = await this.runGenericSnmpCheck(dev, 2500, 0);
+
+      if (!reachabilityCheck.ok) {
+        // Stage 2: ICMP ping fallback when SNMP fails
+        const pingCheck = await this.runPingCheck(dev.host);
+        const errMsg = reachabilityCheck.error || 'SNMP timeout (no response from target agent)';
+
+        if (allowSim) {
+          this.diagnosticsMap.set(dev.id, {
+            deviceId: dev.id,
+            deviceName: dev.name,
+            host: dev.host,
+            port: dev.port,
+            snmpVersion: dev.snmpVersion,
+            profileId: dev.profile,
+            credentialSource: credSource,
+            pollStatus: 'simulated',
+            lastAttemptAt: now,
+            lastSuccessAt: prevDiag?.lastSuccessAt,
+            lastLatencyMs: reachabilityCheck.latencyMs,
+            consecutiveFailures: (prevDiag?.consecutiveFailures || 0) + 1,
+            totalPolls: (prevDiag?.totalPolls || 0) + 1,
+            totalSuccesses: prevDiag?.totalSuccesses || 0,
+            lastError: errMsg,
+            reachabilityCheck,
+            pingCheck,
+            oidResults: prevDiag?.oidResults || [],
+          });
+          this.handleSimulatedTelemetry(dev);
+          return;
+        }
+
+        const pollStatus: PollStatus = pingCheck.ok ? 'ping_only' : 'offline';
+        const { metricItems, outletItems } = this.buildDeviceOidItems(dev);
+        const skippedResults: DiagnosticOidResult[] = [...metricItems, ...outletItems].map((item) => ({
+          key: item.key,
+          oid: item.oid,
+          status: 'skipped',
+          error: `Skipped: ${errMsg}`,
+        }));
+
+        this.diagnosticsMap.set(dev.id, {
+          deviceId: dev.id,
+          deviceName: dev.name,
+          host: dev.host,
+          port: dev.port,
+          snmpVersion: dev.snmpVersion,
+          profileId: dev.profile,
+          credentialSource: credSource,
+          pollStatus,
+          lastAttemptAt: now,
+          lastSuccessAt: prevDiag?.lastSuccessAt,
+          lastLatencyMs: reachabilityCheck.latencyMs,
+          consecutiveFailures: (prevDiag?.consecutiveFailures || 0) + 1,
+          totalPolls: (prevDiag?.totalPolls || 0) + 1,
+          totalSuccesses: prevDiag?.totalSuccesses || 0,
+          lastError: errMsg,
+          reachabilityCheck,
+          pingCheck,
+          oidResults: skippedResults,
+        });
+
+        this.handleDeviceOffline(dev, errMsg, reachabilityCheck.latencyMs, pollStatus, pingCheck);
+        return;
+      }
+
+      // Generic SNMP succeeded — host IS up over SNMP; now poll profile metric & outlet OIDs
       const { metricItems, outletItems, oidMap } = this.buildDeviceOidItems(dev);
       const outletOidMap = new Map<string, number>();
       for (const item of outletItems) {
@@ -633,80 +811,44 @@ export class SnmpEngine {
         ...metricRes.valuesByOid.entries(),
         ...outletRes.valuesByOid.entries(),
       ]);
-      const latencyMs = Math.max(metricRes.latencyMs, outletRes.latencyMs);
+      const latencyMs = Math.max(reachabilityCheck.latencyMs, metricRes.latencyMs, outletRes.latencyMs);
       const okCount = combinedResults.filter((r) => r.status === 'ok').length;
       const totalCount = combinedResults.length;
-      const now = Date.now();
-      const credSource = this.resolveCredentialSource(dev);
-      const prevDiag = this.diagnosticsMap.get(dev.id);
+      const pollStatus: PollStatus =
+        totalCount === 0 || okCount === totalCount ? 'online' : 'partial';
+      const firstOidError = combinedResults.find((r) => r.status === 'error')?.error;
 
-      if (okCount > 0) {
-        const pollStatus: PollStatus = okCount === totalCount ? 'online' : 'partial';
-        const firstOidError = combinedResults.find((r) => r.status === 'error')?.error;
+      this.handleRealSnmpResponse(
+        dev,
+        oidMap,
+        combinedValues,
+        outletOidMap,
+        combinedResults,
+        latencyMs,
+        pollStatus,
+        reachabilityCheck.value !== undefined ? String(reachabilityCheck.value) : undefined
+      );
 
-        this.handleRealSnmpResponse(
-          dev,
-          oidMap,
-          combinedValues,
-          outletOidMap,
-          combinedResults,
-          latencyMs,
-          pollStatus
-        );
-
-        this.diagnosticsMap.set(dev.id, {
-          deviceId: dev.id,
-          deviceName: dev.name,
-          host: dev.host,
-          port: dev.port,
-          snmpVersion: dev.snmpVersion,
-          profileId: dev.profile,
-          credentialSource: credSource,
-          pollStatus,
-          lastAttemptAt: now,
-          lastSuccessAt: now,
-          lastLatencyMs: latencyMs,
-          consecutiveFailures: 0,
-          totalPolls: (prevDiag?.totalPolls || 0) + 1,
-          totalSuccesses: (prevDiag?.totalSuccesses || 0) + 1,
-          lastError: pollStatus === 'partial' ? firstOidError : undefined,
-          reachabilityCheck: prevDiag?.reachabilityCheck,
-          oidResults: combinedResults,
-        });
-      } else {
-        const errMsg =
-          metricRes.packetError ||
-          outletRes.packetError ||
-          combinedResults.find((r) => r.status === 'error')?.error ||
-          'SNMP timeout (no response from target agent)';
-
-        const allowSim = this.config.settings.allowLabSimulationFallback;
-        this.diagnosticsMap.set(dev.id, {
-          deviceId: dev.id,
-          deviceName: dev.name,
-          host: dev.host,
-          port: dev.port,
-          snmpVersion: dev.snmpVersion,
-          profileId: dev.profile,
-          credentialSource: credSource,
-          pollStatus: allowSim ? 'simulated' : 'offline',
-          lastAttemptAt: now,
-          lastSuccessAt: prevDiag?.lastSuccessAt,
-          lastLatencyMs: latencyMs,
-          consecutiveFailures: (prevDiag?.consecutiveFailures || 0) + 1,
-          totalPolls: (prevDiag?.totalPolls || 0) + 1,
-          totalSuccesses: prevDiag?.totalSuccesses || 0,
-          lastError: errMsg,
-          reachabilityCheck: prevDiag?.reachabilityCheck,
-          oidResults: combinedResults,
-        });
-
-        if (allowSim) {
-          this.handleSimulatedTelemetry(dev);
-        } else {
-          this.handleDeviceOffline(dev, errMsg, latencyMs);
-        }
-      }
+      this.diagnosticsMap.set(dev.id, {
+        deviceId: dev.id,
+        deviceName: dev.name,
+        host: dev.host,
+        port: dev.port,
+        snmpVersion: dev.snmpVersion,
+        profileId: dev.profile,
+        credentialSource: credSource,
+        pollStatus,
+        lastAttemptAt: now,
+        lastSuccessAt: now,
+        lastLatencyMs: latencyMs,
+        consecutiveFailures: 0,
+        totalPolls: (prevDiag?.totalPolls || 0) + 1,
+        totalSuccesses: (prevDiag?.totalSuccesses || 0) + 1,
+        lastError: pollStatus === 'partial' ? firstOidError : undefined,
+        reachabilityCheck,
+        pingCheck: { ok: true, skipped: true, checkedAt: now },
+        oidResults: combinedResults,
+      });
     } finally {
       this.pollingInFlight.delete(dev.id);
     }
@@ -719,7 +861,8 @@ export class SnmpEngine {
     outletOidMap: Map<string, number>,
     oidResults: DiagnosticOidResult[],
     latencyMs: number,
-    pollStatus: PollStatus
+    pollStatus: PollStatus,
+    sysDescr?: string
   ): void {
     const existing = this.telemetryMap.get(dev.id);
     if (!existing) return;
@@ -751,8 +894,14 @@ export class SnmpEngine {
         inputVolt = inputVolt / 10;
       }
       inputVolt = Number(inputVolt.toFixed(1));
-      supportedMetrics.add('inputVoltage');
-      setMapped('inputVoltage', `${inputVolt} V`);
+      if (dev.type === 'pdu' && inputVolt === 0) {
+        // rPDUIdentDeviceLinetoLineVoltage reports 0 when unconfigured/unsupported on a PDU
+        setMapped('inputVoltage', 'Unconfigured (0 V)');
+        inputVolt = undefined;
+      } else {
+        supportedMetrics.add('inputVoltage');
+        setMapped('inputVoltage', `${inputVolt} V`);
+      }
     }
 
     let outputLoad = getVal('outputLoadPct');
@@ -852,13 +1001,13 @@ export class SnmpEngine {
         ? 'Online - Partial OID Response (check Diagnostics)'
         : 'Online - Utility Power Normal';
 
-    if (inputVolt !== undefined && inputVolt < 10) {
+    if (dev.type === 'ups' && inputVolt !== undefined && inputVolt < 10) {
       state = 'on_battery';
       stateDesc = 'Alert - Running on Battery Power';
     } else if (outputLoad !== undefined && outputLoad > 90) {
       state = 'overload';
       stateDesc = 'Warning - Output Load Exceeds 90%';
-    } else if (runtimeMin !== undefined && runtimeMin < 10) {
+    } else if (dev.type === 'ups' && runtimeMin !== undefined && runtimeMin < 10) {
       state = 'low_battery';
       stateDesc = `Critical - Low Battery Runtime (${runtimeMin}m)`;
     }
@@ -892,8 +1041,13 @@ export class SnmpEngine {
       ...existing,
       isOnline: true,
       isSimulated: false,
-      hasLiveReading: true,
+      hasLiveReading: okCount > 0,
       pollStatus,
+      snmpReachable: true,
+      pingReachable: null,
+      pingLatencyMs: undefined,
+      pingError: undefined,
+      sysDescr: sysDescr ?? existing.sysDescr,
       lastLatencyMs: latencyMs,
       lastError: pollStatus === 'partial' ? oidResults.find((r) => r.status === 'error')?.error : undefined,
       supportedMetrics: Array.from(supportedMetrics),
@@ -1034,19 +1188,32 @@ export class SnmpEngine {
     this.telemetryMap.set(dev.id, updated);
   }
 
-  private handleDeviceOffline(dev: DeviceConfig, reason: string, latencyMs?: number): void {
+  private handleDeviceOffline(
+    dev: DeviceConfig,
+    reason: string,
+    latencyMs?: number,
+    pollStatus: PollStatus = 'offline',
+    pingCheck?: DeviceDiagnostics['pingCheck']
+  ): void {
     const existing = this.telemetryMap.get(dev.id);
     if (!existing) return;
 
+    const isPingOnly = pollStatus === 'ping_only';
     const updated: DeviceTelemetry = {
       ...existing,
       isOnline: false,
       isSimulated: false,
-      pollStatus: 'offline',
+      pollStatus,
+      snmpReachable: false,
+      pingReachable: pingCheck ? (pingCheck.skipped ? null : pingCheck.ok) : false,
+      pingLatencyMs: pingCheck?.latencyMs,
+      pingError: pingCheck?.error,
       lastError: reason,
       lastLatencyMs: latencyMs,
       state: 'offline',
-      stateDescription: `Offline - SNMP Poll Failed: ${reason}`,
+      stateDescription: isPingOnly
+        ? `Ping Only - Host responds to ICMP, SNMP failed: ${reason}`
+        : `Down - No SNMP or ICMP response: ${reason}`,
       lastPolled: Date.now(),
     };
 
@@ -1080,17 +1247,22 @@ export class SnmpEngine {
     const thresholds = this.config.settings.alertThresholds;
     const now = Date.now();
 
-    // 5. Offline status
+    // 5. Offline / Ping-Only status
     if (!t.isOnline && t.state !== 'connecting') {
       const reasonSuffix = t.lastError ? ` Error: ${t.lastError}` : '';
+      const isPingOnly = t.pollStatus === 'ping_only';
       this.triggerAlert({
         id: `offline-${t.id}`,
         timestamp: now,
         deviceId: t.id,
         deviceName: t.name,
-        severity: 'critical',
-        title: 'SNMP Device Offline / Unreachable',
-        message: `Could not reach ${t.name} at ${t.host}:${t.port}.${reasonSuffix}`,
+        severity: isPingOnly ? 'warning' : 'critical',
+        title: isPingOnly
+          ? 'SNMP Unreachable (Host Responds to Ping)'
+          : 'Device Down (No SNMP or Ping)',
+        message: isPingOnly
+          ? `${t.name} (${t.host}) answered ICMP ping but SNMP port ${t.port} failed.${reasonSuffix}`
+          : `Could not reach ${t.name} at ${t.host}:${t.port} via SNMP or ICMP ping.${reasonSuffix}`,
         acknowledged: false,
       });
       return;
@@ -1256,40 +1428,29 @@ export class SnmpEngine {
       }
     }
 
-    // Stage 1: Basic reachability + credential check via sysDescr
-    const sysDescrOid = '1.3.6.1.2.1.1.1.0';
-    const sysRes = await this.snmpGet(dev, [sysDescrOid], 3000, 1);
+    // Stage 1: Generic MIB-II SNMP reachability check (sysDescr.0 -> sysUpTime.0)
     const now = Date.now();
-    const reachOk = !sysRes.error && sysRes.varbinds.length > 0 && !isVarbindError(sysRes.varbinds[0]);
-    const reachabilityCheck: DeviceDiagnostics['reachabilityCheck'] = {
-      ok: reachOk,
-      oid: sysDescrOid,
-      value: reachOk ? formatVarbindValue(sysRes.varbinds[0].value) : undefined,
-      error: reachOk
-        ? undefined
-        : sysRes.error
-        ? sysRes.error.message
-        : sysRes.varbinds[0]
-        ? getVarbindTypeName(sysRes.varbinds[0].type)
-        : 'No response',
-      latencyMs: sysRes.latencyMs,
-      checkedAt: now,
-    };
+    const reachabilityCheck = await this.runGenericSnmpCheck(dev, 3000, 1);
+
+    // Stage 1b: If SNMP failed, run ICMP ping fallback
+    const pingCheck = reachabilityCheck.ok
+      ? { ok: true, skipped: true, checkedAt: now }
+      : await this.runPingCheck(dev.host);
 
     // Stage 2: Query every configured metric and outlet OID individually
     const allItems = [...metricItems, ...outletItems];
-    const queryRes = await this.queryItemsWithFallback(dev, allItems, true, !reachOk);
+    const queryRes = await this.queryItemsWithFallback(dev, allItems, true, !reachabilityCheck.ok);
     const okCount = queryRes.results.filter((r) => r.status === 'ok').length;
     const totalCount = queryRes.results.length;
-    const latencyMs = Math.max(sysRes.latencyMs, queryRes.latencyMs);
+    const latencyMs = Math.max(reachabilityCheck.latencyMs, queryRes.latencyMs);
     const prevDiag = this.diagnosticsMap.get(dev.id);
     const allowSim = this.config.settings.allowLabSimulationFallback;
 
     let pollStatus: PollStatus;
     let lastError: string | undefined;
 
-    if (okCount > 0) {
-      pollStatus = okCount === totalCount ? 'online' : 'partial';
+    if (reachabilityCheck.ok || okCount > 0) {
+      pollStatus = totalCount === 0 || okCount === totalCount ? 'online' : 'partial';
       lastError =
         pollStatus === 'partial'
           ? queryRes.results.find((r) => r.status === 'error')?.error
@@ -1302,19 +1463,21 @@ export class SnmpEngine {
         outletOidMap,
         queryRes.results,
         latencyMs,
-        pollStatus
+        pollStatus,
+        reachabilityCheck.value !== undefined ? String(reachabilityCheck.value) : undefined
       );
     } else {
       lastError =
         queryRes.packetError ||
         reachabilityCheck.error ||
         'SNMP timeout (no response from target agent)';
-      pollStatus = allowSim ? 'simulated' : 'offline';
+      pollStatus = allowSim ? 'simulated' : pingCheck.ok ? 'ping_only' : 'offline';
       if (!allowSim) {
-        this.handleDeviceOffline(dev, lastError, latencyMs);
+        this.handleDeviceOffline(dev, lastError, latencyMs, pollStatus, pingCheck);
       }
     }
 
+    const snmpUp = reachabilityCheck.ok || okCount > 0;
     const snapshot: DeviceDiagnostics = {
       deviceId: dev.id,
       deviceName: dev.name,
@@ -1325,13 +1488,14 @@ export class SnmpEngine {
       credentialSource: credSource,
       pollStatus,
       lastAttemptAt: now,
-      lastSuccessAt: okCount > 0 ? now : prevDiag?.lastSuccessAt,
+      lastSuccessAt: snmpUp ? now : prevDiag?.lastSuccessAt,
       lastLatencyMs: latencyMs,
-      consecutiveFailures: okCount > 0 ? 0 : (prevDiag?.consecutiveFailures || 0) + 1,
+      consecutiveFailures: snmpUp ? 0 : (prevDiag?.consecutiveFailures || 0) + 1,
       totalPolls: (prevDiag?.totalPolls || 0) + 1,
-      totalSuccesses: (prevDiag?.totalSuccesses || 0) + (okCount > 0 ? 1 : 0),
+      totalSuccesses: (prevDiag?.totalSuccesses || 0) + (snmpUp ? 1 : 0),
       lastError,
       reachabilityCheck,
+      pingCheck,
       oidResults: queryRes.results,
     };
 

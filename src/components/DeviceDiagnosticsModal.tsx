@@ -152,14 +152,22 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                     className={`text-sm font-mono font-bold uppercase ${
                       diag.pollStatus === 'online'
                         ? 'text-emerald-600 dark:text-emerald-400'
-                        : diag.pollStatus === 'partial'
+                        : diag.pollStatus === 'partial' || diag.pollStatus === 'ping_only'
                         ? 'text-amber-600 dark:text-amber-400'
                         : diag.pollStatus === 'offline'
                         ? 'text-rose-600 dark:text-rose-400'
                         : 'theme-text-muted'
                     }`}
                   >
-                    {diag.pollStatus}
+                    {diag.pollStatus === 'online'
+                      ? 'UP'
+                      : diag.pollStatus === 'partial'
+                      ? 'DEGRADED'
+                      : diag.pollStatus === 'ping_only'
+                      ? 'PING ONLY'
+                      : diag.pollStatus === 'offline'
+                      ? 'DOWN'
+                      : diag.pollStatus}
                   </span>
                   <span className="text-[10px] font-mono theme-text-muted block mt-0.5">
                     {totalOids > 0 ? `${okCount}/${totalOids} OIDs OK` : 'No OIDs yet'}
@@ -219,20 +227,24 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
               {diag.lastError && (
                 <div
                   className={`p-3 rounded border font-mono text-[11px] flex items-start gap-2 ${
-                    diag.pollStatus === 'partial'
+                    diag.pollStatus === 'partial' || diag.pollStatus === 'ping_only'
                       ? 'bg-amber-500/10 border-amber-500/40 text-amber-800 dark:text-amber-200'
                       : 'bg-rose-500/10 border-rose-500/40 text-rose-800 dark:text-rose-200'
                   }`}
                 >
                   <AlertTriangle
                     className={`w-4 h-4 shrink-0 mt-0.5 ${
-                      diag.pollStatus === 'partial' ? 'text-amber-500' : 'text-rose-500'
+                      diag.pollStatus === 'partial' || diag.pollStatus === 'ping_only'
+                        ? 'text-amber-500'
+                        : 'text-rose-500'
                     }`}
                   />
                   <div>
                     <span className="font-semibold block">
                       {diag.pollStatus === 'partial'
-                        ? 'Partial OID Response Detected'
+                        ? 'SNMP Up — One or More Profile OIDs Failed'
+                        : diag.pollStatus === 'ping_only'
+                        ? 'Host Responds to Ping — SNMP Failed'
                         : 'Last SNMP Error'}
                     </span>
                     <span className="break-all">{diag.lastError}</span>
@@ -240,30 +252,69 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                 </div>
               )}
 
-              {/* Reachability Check (sysDescr) */}
-              {diag.reachabilityCheck && (
-                <div className="p-3 rounded border theme-border theme-card-subtle font-mono text-[11px] space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold theme-text-main flex items-center gap-1.5">
+              {/* Reachability Check (Generic MIB-II + ICMP Ping Fallback) */}
+              {(diag.reachabilityCheck || diag.pingCheck) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-[11px]">
+                  {diag.reachabilityCheck && (
+                    <div className="p-3 rounded border theme-border theme-card-subtle space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold theme-text-main flex items-center gap-1.5">
+                          {diag.reachabilityCheck.ok ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                          ) : (
+                            <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                          )}
+                          <span>SNMP Liveness ({diag.reachabilityCheck.oid})</span>
+                        </span>
+                        <span className="text-[10px] theme-text-dim shrink-0">
+                          {diag.reachabilityCheck.latencyMs !== undefined
+                            ? `${diag.reachabilityCheck.latencyMs} ms`
+                            : ''}
+                        </span>
+                      </div>
                       {diag.reachabilityCheck.ok ? (
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                        <p className="theme-text-muted break-all">{String(diag.reachabilityCheck.value ?? '')}</p>
                       ) : (
-                        <XCircle className="w-3.5 h-3.5 text-rose-500" />
+                        <p className="text-rose-600 dark:text-rose-400 break-all">
+                          {diag.reachabilityCheck.error || 'Unreachable'}
+                        </p>
                       )}
-                      <span>Reachability Check (sysDescr · {diag.reachabilityCheck.oid})</span>
-                    </span>
-                    <span className="text-[10px] theme-text-dim">
-                      {diag.reachabilityCheck.latencyMs !== undefined
-                        ? `${diag.reachabilityCheck.latencyMs} ms`
-                        : ''}
-                    </span>
-                  </div>
-                  {diag.reachabilityCheck.ok ? (
-                    <p className="theme-text-muted break-all">{String(diag.reachabilityCheck.value ?? '')}</p>
-                  ) : (
-                    <p className="text-rose-600 dark:text-rose-400 break-all">
-                      {diag.reachabilityCheck.error || 'Unreachable'}
-                    </p>
+                    </div>
+                  )}
+
+                  {diag.pingCheck && (
+                    <div className="p-3 rounded border theme-border theme-card-subtle space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold theme-text-main flex items-center gap-1.5">
+                          {diag.pingCheck.skipped ? (
+                            <Clock className="w-3.5 h-3.5 theme-text-dim shrink-0" />
+                          ) : diag.pingCheck.ok ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                          ) : (
+                            <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                          )}
+                          <span>ICMP Ping Fallback</span>
+                        </span>
+                        <span className="text-[10px] theme-text-dim shrink-0">
+                          {!diag.pingCheck.skipped && diag.pingCheck.latencyMs !== undefined
+                            ? `${diag.pingCheck.latencyMs} ms`
+                            : ''}
+                        </span>
+                      </div>
+                      {diag.pingCheck.skipped ? (
+                        <p className="theme-text-dim break-all">
+                          {diag.pingCheck.error || 'Skipped (SNMP responding)'}
+                        </p>
+                      ) : diag.pingCheck.ok ? (
+                        <p className="text-emerald-600 dark:text-emerald-400">
+                          Host responded to ICMP ping
+                        </p>
+                      ) : (
+                        <p className="text-rose-600 dark:text-rose-400 break-all">
+                          {diag.pingCheck.error || 'No ICMP response'}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
               )}

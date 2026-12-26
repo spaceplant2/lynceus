@@ -138,6 +138,10 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
           const isOffline = dev.state === 'offline';
           const isConnecting = dev.state === 'connecting';
           const isPartial = dev.pollStatus === 'partial';
+          const isPingOnly = dev.pollStatus === 'ping_only';
+          const isDown = dev.pollStatus === 'offline';
+          const snmpOk = dev.snmpReachable ?? (dev.isOnline && !isConnecting);
+          const pingState = dev.pingReachable; // true = pong, false = fail, null/undefined = skipped or unknown
           const hasLoad = hasDeviceMetric(dev, 'outputLoadPct');
           const hasPower = hasDeviceMetric(dev, 'outputPowerWatts');
           const hasVolt = hasDeviceMetric(dev, 'inputVoltage');
@@ -148,16 +152,20 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
           const isOverload = hasLoad && dev.outputLoadPct >= 80;
           const isOnBattery = dev.state === 'on_battery';
 
-          const cardBorder = isOffline
+          const cardBorder = isDown
             ? 'border-rose-500/60 bg-rose-500/5'
+            : isPingOnly
+            ? 'border-amber-500/60 bg-amber-500/5'
             : isOnBattery
             ? 'border-amber-500/60 bg-amber-500/10'
             : isOverload
             ? 'border-rose-500/60 bg-rose-500/10'
             : 'theme-card border';
 
-          const statusLabel = isOffline
-            ? 'OFFLINE'
+          const statusLabel = isPingOnly
+            ? 'PING ONLY'
+            : isDown || isOffline
+            ? 'DOWN'
             : isConnecting
             ? 'CONNECTING'
             : isOnBattery
@@ -167,17 +175,39 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
             : dev.state === 'low_battery'
             ? 'LOW BATTERY'
             : isPartial
-            ? 'PARTIAL'
-            : 'NOMINAL';
+            ? 'DEGRADED'
+            : 'UP';
 
           const statusColor =
-            isOffline || dev.state === 'overload' || dev.state === 'low_battery'
+            isDown || (isOffline && !isPingOnly) || dev.state === 'overload' || dev.state === 'low_battery'
               ? 'text-rose-500 dark:text-rose-400'
-              : isOnBattery || isPartial
+              : isPingOnly || isOnBattery || isPartial
               ? 'text-amber-500 dark:text-amber-400'
               : isConnecting
               ? 'theme-text-muted'
               : 'text-emerald-600 dark:text-emerald-400';
+
+          const snmpDotClass = isConnecting
+            ? 'bg-slate-400'
+            : snmpOk
+            ? 'bg-emerald-500'
+            : 'bg-rose-500';
+
+          const pingDotClass = isConnecting || pingState === null || pingState === undefined
+            ? 'bg-slate-400/60'
+            : pingState
+            ? 'bg-emerald-500'
+            : 'bg-rose-500';
+
+          const pingTitle = isConnecting
+            ? 'Ping: pending'
+            : snmpOk && (pingState === null || pingState === undefined)
+            ? 'Ping: skipped (SNMP responding)'
+            : pingState === true
+            ? `Ping: reachable${dev.pingLatencyMs !== undefined ? ` (${dev.pingLatencyMs}ms)` : ''}`
+            : pingState === false
+            ? `Ping: unreachable${dev.pingError ? ` (${dev.pingError})` : ''}`
+            : `Ping: ${dev.pingError || 'unavailable'}`;
 
           return (
             <div
@@ -217,29 +247,53 @@ export const DeviceOverview: React.FC<DeviceOverviewProps> = ({
                     </div>
                   </div>
 
-                  {/* Status Indicator */}
+                  {/* Status Indicator + SNMP/Ping Dots */}
                   <div className="text-right shrink-0">
                     <span className={`text-xs font-mono font-medium ${statusColor}`}>
                       {statusLabel}
                     </span>
+                    <div className="flex items-center justify-end gap-2 mt-1 text-[10px] font-mono">
+                      <span
+                        className="inline-flex items-center gap-1 theme-text-muted"
+                        title={
+                          isConnecting
+                            ? 'SNMP: pending'
+                            : snmpOk
+                            ? `SNMP: responding${dev.lastLatencyMs !== undefined ? ` (${dev.lastLatencyMs}ms)` : ''}`
+                            : `SNMP: failed${dev.lastError ? ` (${dev.lastError})` : ''}`
+                        }
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${snmpDotClass}`} />
+                        <span>SNMP</span>
+                      </span>
+                      <span
+                        className="inline-flex items-center gap-1 theme-text-muted"
+                        title={pingTitle}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${pingDotClass}`} />
+                        <span>PING</span>
+                      </span>
+                    </div>
                     <p className="text-[10px] theme-text-dim font-mono mt-0.5">
                       Updated {new Date(dev.lastPolled).toLocaleTimeString()}
                     </p>
                   </div>
                 </div>
 
-                {/* Inline Error Hint for Offline / Partial */}
-                {(isOffline || isPartial) && dev.lastError && (
+                {/* Inline Error Hint for Down / Ping Only / Degraded */}
+                {(isOffline || isPingOnly || isPartial) && dev.lastError && (
                   <div
                     className={`mb-3 px-2.5 py-1.5 rounded border text-[11px] font-mono flex items-center justify-between gap-2 ${
-                      isOffline
-                        ? 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
-                        : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                      isPartial || isPingOnly
+                        ? 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                        : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
                     }`}
                   >
                     <span className="truncate" title={dev.lastError}>
                       {isPartial && dev.diagnosticsSummary
-                        ? `${dev.diagnosticsSummary.okCount}/${dev.diagnosticsSummary.totalOidCount} OIDs OK · ${dev.lastError}`
+                        ? `SNMP up · ${dev.diagnosticsSummary.okCount}/${dev.diagnosticsSummary.totalOidCount} OIDs OK · ${dev.lastError}`
+                        : isPingOnly
+                        ? `Ping OK${dev.pingLatencyMs !== undefined ? ` (${dev.pingLatencyMs}ms)` : ''} · SNMP error: ${dev.lastError}`
                         : `Last error: ${dev.lastError}`}
                     </span>
                     <button

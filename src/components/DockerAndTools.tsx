@@ -529,13 +529,23 @@ export const DockerAndTools: React.FC<DockerAndToolsProps> = ({ initialDeviceId 
               <div className="flex items-center gap-2">
                 {batchResult.pollStatus === 'online' ? (
                   <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                ) : batchResult.pollStatus === 'partial' ? (
+                ) : batchResult.pollStatus === 'partial' || batchResult.pollStatus === 'ping_only' ? (
                   <AlertTriangle className="w-4 h-4 text-amber-500" />
                 ) : (
                   <XCircle className="w-4 h-4 text-rose-500" />
                 )}
                 <span className="font-semibold theme-text-main">
-                  Batch Check: {batchResult.deviceName} — {batchResult.pollStatus.toUpperCase()}
+                  Batch Check: {batchResult.deviceName} — {
+                    batchResult.pollStatus === 'online'
+                      ? 'UP'
+                      : batchResult.pollStatus === 'partial'
+                      ? 'DEGRADED'
+                      : batchResult.pollStatus === 'ping_only'
+                      ? 'PING ONLY'
+                      : batchResult.pollStatus === 'offline'
+                      ? 'DOWN'
+                      : batchResult.pollStatus.toUpperCase()
+                  }
                 </span>
               </div>
               <span className="text-[11px] theme-text-dim">
@@ -546,13 +556,20 @@ export const DockerAndTools: React.FC<DockerAndToolsProps> = ({ initialDeviceId 
             {batchResult.reachabilityCheck && (
               <div className="px-4 py-2 border-b theme-border bg-slate-500/5 text-[11px] flex flex-wrap items-center justify-between gap-2">
                 <span className="theme-text-muted truncate">
-                  sysDescr: {batchResult.reachabilityCheck.ok
+                  SNMP ({batchResult.reachabilityCheck.oid}): {batchResult.reachabilityCheck.ok
                     ? String(batchResult.reachabilityCheck.value ?? '')
                     : batchResult.reachabilityCheck.error || 'Unreachable'}
                 </span>
-                <span className={batchResult.reachabilityCheck.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
-                  {batchResult.reachabilityCheck.ok ? 'REACHABLE' : 'UNREACHABLE'}
-                </span>
+                <div className="flex items-center gap-3 shrink-0">
+                  <span className={batchResult.reachabilityCheck.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
+                    SNMP: {batchResult.reachabilityCheck.ok ? 'UP' : 'DOWN'}
+                  </span>
+                  {batchResult.pingCheck && !batchResult.pingCheck.skipped && (
+                    <span className={batchResult.pingCheck.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
+                      PING: {batchResult.pingCheck.ok ? 'UP' : 'DOWN'}
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 

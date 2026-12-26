@@ -167,11 +167,19 @@ profiles:
       statusState: "1.3.6.1.2.1.33.1.4.1.0"
 
   - id: apc-switched-pdu
-    name: "APC Switched Rack PDU (AP79xx / AP89xx)"
+    name: "APC Switched Rack PDU (AP79xx / AP7900)"
     deviceType: pdu
     oids:
       totalCurrentAmps: "1.3.6.1.4.1.318.1.1.12.2.3.1.1.2.1"
+      inputVoltage: "1.3.6.1.4.1.318.1.1.12.1.15.0"
       totalPowerWatts: "1.3.6.1.4.1.318.1.1.12.1.16.0"
+      outletStatusBaseOid: "1.3.6.1.4.1.318.1.1.12.3.5.1.1.4"
+      outletControlBaseOid: "1.3.6.1.4.1.318.1.1.12.3.3.1.1.4"
+
+  - id: apc-masterswitch-pdu
+    name: "APC Legacy MasterSwitch PDU (sPDU)"
+    deviceType: pdu
+    oids:
       outletStatusBaseOid: "1.3.6.1.4.1.318.1.1.4.4.2.1.3"
       outletControlBaseOid: "1.3.6.1.4.1.318.1.1.4.4.2.1.3"
 `;

@@ -323,18 +323,9 @@ export const VaultSecurity: React.FC = () => {
     <div className="space-y-6">
       {/* 1. Header & Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b theme-border pb-4">
-        <div>
-          <h2 className="text-base font-semibold theme-text-main tracking-tight">
-            Security Vault, SNMP v3 & Login Credentials
-          </h2>
-          <div className="text-xs theme-text-muted mt-0.5 flex items-center gap-2 font-mono">
-            <span>AES-256-GCM Per-Record Encryption</span>
-            <span aria-hidden="true" className="theme-text-dim">·</span>
-            <span>SQLite Storage of Ciphertext</span>
-            <span aria-hidden="true" className="theme-text-dim">·</span>
-            <span>Atomic Master Key Rotation</span>
-          </div>
-        </div>
+        <h2 className="text-base font-semibold theme-text-main tracking-tight">
+          Security Vault, SNMP v3 & Login Credentials
+        </h2>
 
         <div className="flex items-center gap-2">
           <button

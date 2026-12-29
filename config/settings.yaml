@@ -12,5 +12,5 @@ settings:
     highTempCelsius: 38
     lowVoltageVac: 108
     highVoltageVac: 128
-  # Allow realistic rack hardware simulation when physical SNMP hosts are unreachable on local subnet
-  allowLabSimulationFallback: true
+  # Set to true only to generate simulated lab data when physical SNMP hosts are unreachable
+  allowLabSimulationFallback: false

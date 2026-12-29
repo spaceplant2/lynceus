@@ -106,7 +106,56 @@ export interface MetricDataPoint {
   tempCelsius?: number;
 }
 
-export type PowerState = 'normal' | 'on_battery' | 'low_battery' | 'overload' | 'bypass' | 'offline' | 'warning';
+export type PowerState = 'normal' | 'on_battery' | 'low_battery' | 'overload' | 'bypass' | 'offline' | 'warning' | 'connecting';
+
+export type PollStatus = 'connecting' | 'online' | 'partial' | 'ping_only' | 'offline' | 'simulated';
+
+export type CredentialSource = 'inline' | 'vault' | 'missing_fallback';
+
+export interface DiagnosticOidResult {
+  key: string;
+  oid: string;
+  status: 'ok' | 'error' | 'skipped';
+  asnType?: string;
+  rawValue?: string | number;
+  mappedValue?: string | number;
+  error?: string;
+  latencyMs?: number;
+}
+
+export interface DeviceDiagnostics {
+  deviceId: string;
+  deviceName: string;
+  host: string;
+  port: number;
+  snmpVersion: '1' | '2c' | '3';
+  profileId: string;
+  credentialSource: CredentialSource;
+  pollStatus: PollStatus;
+  lastAttemptAt?: number;
+  lastSuccessAt?: number;
+  lastLatencyMs?: number;
+  consecutiveFailures: number;
+  totalPolls: number;
+  totalSuccesses: number;
+  lastError?: string;
+  reachabilityCheck?: {
+    ok: boolean;
+    oid: string;
+    value?: string | number;
+    error?: string;
+    latencyMs?: number;
+    checkedAt: number;
+  };
+  pingCheck?: {
+    ok: boolean;
+    latencyMs?: number;
+    error?: string;
+    checkedAt: number;
+    skipped?: boolean;
+  };
+  oidResults: DiagnosticOidResult[];
+}
 
 export interface DeviceTelemetry {
   id: string;
@@ -120,6 +169,22 @@ export interface DeviceTelemetry {
   lastPolled: number;
   state: PowerState;
   stateDescription: string;
+  
+  // Diagnostic metadata
+  pollStatus?: PollStatus;
+  snmpReachable?: boolean;
+  pingReachable?: boolean | null;
+  pingLatencyMs?: number;
+  pingError?: string;
+  sysDescr?: string;
+  lastError?: string;
+  lastLatencyMs?: number;
+  hasLiveReading?: boolean;
+  supportedMetrics?: string[];
+  diagnosticsSummary?: {
+    okCount: number;
+    totalOidCount: number;
+  };
   
   // Power metrics
   inputVoltage: number;

@@ -50,6 +50,74 @@ async function startServer() {
     res.json({ telemetry: data, timestamp: Date.now() });
   });
 
+  // 1b. Per-Device SNMP Diagnostics API (never exposes secrets)
+  app.get('/api/diagnostics', (_req, res) => {
+    res.json({
+      diagnostics: snmpEngine.getDiagnostics(),
+      timestamp: Date.now(),
+    });
+  });
+
+  app.get('/api/diagnostics/:deviceId', (req, res) => {
+    const data = snmpEngine.getDiagnosticsById(req.params.deviceId);
+    if (!data) {
+      res.status(404).json({ error: 'Device diagnostics not found' });
+      return;
+    }
+    res.json({ diagnostics: data, timestamp: Date.now() });
+  });
+
+  app.post('/api/diagnostics/:deviceId/run', async (req, res) => {
+    try {
+      const data = await snmpEngine.runDeviceDiagnostic(req.params.deviceId);
+      if (!data) {
+        res.status(404).json({ error: 'Device not found' });
+        return;
+      }
+      res.json({ diagnostics: data, timestamp: Date.now() });
+    } catch (err: unknown) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  // Non-secret device metadata + resolved profile OIDs for the SNMP Probe device selector
+  app.get('/api/devices/meta', (_req, res) => {
+    const cfg = configManager.getConfig();
+    const devices = cfg.devices.map((d) => {
+      const profile = cfg.profiles.find((p) => p.id === d.profile);
+      const oids: Array<{ key: string; oid: string }> = [];
+      if (profile?.oids) {
+        for (const [key, val] of Object.entries(profile.oids)) {
+          if (!val || typeof val !== 'string') continue;
+          if (key === 'outletControlBaseOid') continue;
+          if (key === 'outletStatusBaseOid') {
+            if (Array.isArray(d.outlets)) {
+              for (const o of d.outlets) {
+                oids.push({ key: `outlet:${o.index} (${o.name})`, oid: `${val}.${o.index}` });
+              }
+            }
+            continue;
+          }
+          oids.push({ key, oid: val });
+        }
+      }
+      return {
+        id: d.id,
+        name: d.name,
+        type: d.type,
+        host: d.host,
+        port: d.port,
+        snmpVersion: d.snmpVersion,
+        profile: d.profile,
+        profileName: profile?.name || d.profile,
+        hasInlineCredential: Boolean(d.community?.trim() || d.v3?.username),
+        hasVaultCredential: Boolean(d.credentialId),
+        oids,
+      };
+    });
+    res.json({ devices });
+  });
+
   // 2. Alerts API
   app.get('/api/alerts', (_req, res) => {
     res.json({ alerts: snmpEngine.getAlerts() });

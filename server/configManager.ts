@@ -123,7 +123,7 @@ settings:
     highTempCelsius: 38
     lowVoltageVac: 108
     highVoltageVac: 128
-  allowLabSimulationFallback: true
+  allowLabSimulationFallback: false
 `;
       fs.writeFileSync(settingsPath, defaultSettings, 'utf-8');
     }
@@ -167,12 +167,19 @@ profiles:
       statusState: "1.3.6.1.2.1.33.1.4.1.0"
 
   - id: apc-switched-pdu
-    name: "APC Switched Rack PDU (AP79xx / AP89xx)"
+    name: "APC Switched Rack PDU (AP79xx / AP7900)"
     deviceType: pdu
     oids:
       totalCurrentAmps: "1.3.6.1.4.1.318.1.1.12.2.3.1.1.2.1"
-      inputVoltage: "1.3.6.1.4.1.318.1.1.12.1.1.0"
+      inputVoltage: "1.3.6.1.4.1.318.1.1.12.1.15.0"
       totalPowerWatts: "1.3.6.1.4.1.318.1.1.12.1.16.0"
+      outletStatusBaseOid: "1.3.6.1.4.1.318.1.1.12.3.5.1.1.4"
+      outletControlBaseOid: "1.3.6.1.4.1.318.1.1.12.3.3.1.1.4"
+
+  - id: apc-masterswitch-pdu
+    name: "APC Legacy MasterSwitch PDU (sPDU)"
+    deviceType: pdu
+    oids:
       outletStatusBaseOid: "1.3.6.1.4.1.318.1.1.4.4.2.1.3"
       outletControlBaseOid: "1.3.6.1.4.1.318.1.1.4.4.2.1.3"
 `;
@@ -285,6 +292,61 @@ devices:
       const profilesParsed = yaml.load(profilesRaw) as { profiles?: OidProfile[] };
       const devicesParsed = yaml.load(devicesRaw) as { devices?: DeviceConfig[] };
 
+      const rawDevices = Array.isArray(devicesParsed?.devices) ? devicesParsed.devices : [];
+      // Deduplicate devices by unique id and sanitize outlet arrays
+      const seenIds = new Set<string>();
+      const sanitizedDevices: DeviceConfig[] = [];
+
+      for (let i = 0; i < rawDevices.length; i++) {
+        const d = rawDevices[i];
+        if (!d || typeof d !== 'object') continue;
+        const id = String(d.id || `device-${i + 1}`).trim();
+        if (seenIds.has(id)) {
+          console.warn(`[ConfigManager] Skipping duplicate device id "${id}" at position ${i + 1}`);
+          continue;
+        }
+        seenIds.add(id);
+
+        sanitizedDevices.push({
+          ...d,
+          id,
+          name: d.name ? String(d.name).trim() : id,
+          type: d.type === 'pdu' ? 'pdu' : 'ups',
+          host: d.host ? String(d.host).trim() : '127.0.0.1',
+          port: Number(d.port) || 161,
+          snmpVersion: (d.snmpVersion === '1' || d.snmpVersion === '3') ? d.snmpVersion : '2c',
+          community: typeof d.community === 'string' ? d.community.trim() : d.community,
+          credentialId: typeof d.credentialId === 'string' ? d.credentialId.trim() : d.credentialId,
+          profile: d.profile ? String(d.profile).trim() : (d.type === 'pdu' ? 'apc-switched-pdu' : 'apc-powernet-ups'),
+          outlets: Array.isArray(d.outlets)
+            ? d.outlets.map((o, oIdx) => ({
+                index: Number(o.index) || oIdx + 1,
+                name: o.name ? String(o.name).trim() : `Outlet #${o.index || oIdx + 1}`,
+                equipment: o.equipment ? String(o.equipment).trim() : undefined,
+                isCriticalLocked: Boolean(o.isCriticalLocked),
+                rebootDelaySec: Number(o.rebootDelaySec) || 10,
+              }))
+            : [],
+        });
+      }
+
+      const rawProfiles = Array.isArray(profilesParsed?.profiles) ? profilesParsed.profiles : [];
+      const sanitizedProfiles: OidProfile[] = rawProfiles.map((p) => {
+        const normalizedOids: OidProfile['oids'] = {};
+        if (p?.oids && typeof p.oids === 'object') {
+          for (const [k, v] of Object.entries(p.oids)) {
+            if (typeof v === 'string') {
+              normalizedOids[k] = v.trim().replace(/^\.+/, '');
+            }
+          }
+        }
+        return {
+          ...p,
+          id: String(p.id).trim(),
+          oids: normalizedOids,
+        };
+      });
+
       const config: AppConfig = {
         version: 1,
         settings: {
@@ -299,10 +361,10 @@ devices:
             lowVoltageVac: settingsParsed?.settings?.alertThresholds?.lowVoltageVac ?? 108,
             highVoltageVac: settingsParsed?.settings?.alertThresholds?.highVoltageVac ?? 128,
           },
-          allowLabSimulationFallback: settingsParsed?.settings?.allowLabSimulationFallback ?? true,
+          allowLabSimulationFallback: settingsParsed?.settings?.allowLabSimulationFallback ?? false,
         },
-        profiles: profilesParsed?.profiles || [],
-        devices: devicesParsed?.devices || [],
+        profiles: sanitizedProfiles,
+        devices: sanitizedDevices,
       };
 
       this.cachedConfig = config;

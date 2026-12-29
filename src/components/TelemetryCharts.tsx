@@ -9,12 +9,13 @@ interface TelemetryChartsProps {
 
 export const TelemetryCharts: React.FC<TelemetryChartsProps> = ({ telemetry }) => {
   const { theme, mode } = useTheme();
+  const uniqueTelemetry = Array.from(new Map(telemetry.map((d) => [d.id, d])).values());
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>(
-    telemetry[0]?.id || ''
+    uniqueTelemetry[0]?.id || ''
   );
   const [selectedMetric, setSelectedMetric] = useState<'load' | 'voltage' | 'battery' | 'current'>('load');
 
-  const activeDevice = telemetry.find((d) => d.id === selectedDeviceId) || telemetry[0];
+  const activeDevice = uniqueTelemetry.find((d) => d.id === selectedDeviceId) || uniqueTelemetry[0];
 
   if (!activeDevice) {
     return (
@@ -120,16 +121,7 @@ export const TelemetryCharts: React.FC<TelemetryChartsProps> = ({ telemetry }) =
     <div className="space-y-6">
       {/* 1. Header & Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b theme-border pb-4">
-        <div>
-          <h2 className="text-base font-semibold theme-text-main tracking-tight">Real-Time Telemetry Roll</h2>
-          <div className="text-xs theme-text-muted mt-0.5 flex items-center gap-2 font-mono">
-            <span>In-Memory Ring Buffer ({history.length} samples)</span>
-            <span aria-hidden="true" className="theme-text-dim">·</span>
-            <span>Polling Interval: {activeDevice.pollIntervalSec || 3}s</span>
-            <span aria-hidden="true" className="theme-text-dim">·</span>
-            <span>Short-Lived Ephemeral Storage</span>
-          </div>
-        </div>
+        <h2 className="text-base font-semibold theme-text-main tracking-tight">Real-Time Telemetry Roll</h2>
 
         {/* Device selector */}
         <div className="flex items-center gap-2">
@@ -139,7 +131,7 @@ export const TelemetryCharts: React.FC<TelemetryChartsProps> = ({ telemetry }) =
             onChange={(e) => setSelectedDeviceId(e.target.value)}
             className="theme-input border rounded px-2.5 py-1.5 text-xs font-mono focus:outline-none cursor-pointer"
           >
-            {telemetry.map((d) => (
+            {uniqueTelemetry.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name} ({d.type.toUpperCase()})
               </option>

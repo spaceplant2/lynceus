@@ -1,0 +1,280 @@
+{
+	"kics_version": "v2.2.3",
+	"files_scanned": 4,
+	"lines_scanned": 245,
+	"files_parsed": 4,
+	"lines_parsed": 224,
+	"lines_ignored": 21,
+	"files_failed_to_scan": 0,
+	"queries_total": 73,
+	"queries_failed_to_execute": 0,
+	"queries_failed_to_compute_similarity_id": 0,
+	"scan_id": "console",
+	"severity_counters": {
+		"CRITICAL": 0,
+		"HIGH": 1,
+		"INFO": 0,
+		"LOW": 5,
+		"MEDIUM": 8,
+		"TRACE": 0
+	},
+	"total_counter": 14,
+	"total_bom_resources": 0,
+	"start": "2026-12-29T13:09:39.503182728Z",
+	"end": "2026-12-29T13:09:48.832289181Z",
+	"paths": [
+		"/path"
+	],
+	"queries": [
+		{
+			"query_name": "Missing User Instruction",
+			"query_id": "fd54f200-402c-4333-a5a4-36ef6709af2f",
+			"query_url": "https://docs.docker.com/engine/reference/builder/#user",
+			"severity": "HIGH",
+			"platform": "Dockerfile",
+			"cwe": "250",
+			"risk_score": "7.7",
+			"cloud_provider": "COMMON",
+			"category": "Build Process",
+			"experimental": false,
+			"description": "Always set a user in the runtime stage of your Dockerfile. Without it, the container defaults to root, even if earlier build stages define a user.",
+			"description_id": "eb49caf6",
+			"files": [
+				{
+					"file_name": "../../path/Dockerfile",
+					"similarity_id": "7d72ea3e4db9250ce6c0db0e0e10399c6d2f232fa099a82b33447bc7e769bda2",
+					"line": 13,
+					"issue_type": "MissingAttribute",
+					"search_key": "FROM={{node:24-alpine AS runner}}",
+					"search_line": -1,
+					"search_value": "",
+					"expected_value": "The 'Dockerfile' should contain the 'USER' instruction",
+					"actual_value": "The 'Dockerfile' does not contain any 'USER' instruction"
+				}
+			]
+		},
+		{
+			"query_name": "Container Capabilities Unrestricted",
+			"query_id": "ce76b7d0-9e77-464d-b86f-c5c48e03e22d",
+			"query_url": "https://docs.docker.com/compose/compose-file/compose-file-v3/#cap_add-cap_drop",
+			"severity": "MEDIUM",
+			"platform": "DockerCompose",
+			"cwe": "400",
+			"risk_score": "6.8",
+			"cloud_provider": "COMMON",
+			"category": "Resource Management",
+			"experimental": false,
+			"description": "Some capabilities are not needed in certain (or any) containers. Make sure that you only add capabilities that your container needs. Drop unnecessary capabilities as well.",
+			"description_id": "1ddab108",
+			"files": [
+				{
+					"file_name": "../../path/docker-compose.standalone.yml",
+					"similarity_id": "87fd185916710727472fb92f67e902008d0a0711fbe1fcdf2de655b8dba4395f",
+					"line": 9,
+					"issue_type": "MissingAttribute",
+					"search_key": "services.lynceus",
+					"search_line": 9,
+					"search_value": "",
+					"expected_value": "Docker compose file to have 'cap_drop' attribute",
+					"actual_value": "Docker compose file doesn't have 'cap_drop' attribute. Make sure your container only has necessary capabilities."
+				},
+				{
+					"file_name": "../../path/docker-compose.yml",
+					"similarity_id": "41e269a3e5cc05e7d339ff56d108030b0a4534e337b9e06b2b0b1c20530d7199",
+					"line": 6,
+					"issue_type": "MissingAttribute",
+					"search_key": "services.lynceus",
+					"search_line": 6,
+					"search_value": "",
+					"expected_value": "Docker compose file to have 'cap_drop' attribute",
+					"actual_value": "Docker compose file doesn't have 'cap_drop' attribute. Make sure your container only has necessary capabilities."
+				}
+			]
+		},
+		{
+			"query_name": "Container Traffic Not Bound To Host Interface",
+			"query_id": "451d79dc-0588-476a-ad03-3c7f0320abb3",
+			"query_url": "https://docs.docker.com/compose/compose-file/compose-file-v3/#ports",
+			"severity": "MEDIUM",
+			"platform": "DockerCompose",
+			"cwe": "693",
+			"risk_score": "5.2",
+			"cloud_provider": "COMMON",
+			"category": "Networking and Firewall",
+			"experimental": false,
+			"description": "Incoming container traffic should be bound to a specific host interface",
+			"description_id": "909d1bcd",
+			"files": [
+				{
+					"file_name": "../../path/docker-compose.yml",
+					"similarity_id": "d712deefc211ca71ba03fa188f22bb759b1231a22899944e98027d7eaa32e32f",
+					"line": 21,
+					"issue_type": "IncorrectValue",
+					"search_key": "services.lynceus.ports",
+					"search_line": 21,
+					"search_value": "",
+					"expected_value": "Docker compose file to have 'ports' attribute bound to a specific host interface.",
+					"actual_value": "Docker compose file doesn't have 'ports' attribute bound to a specific host interface"
+				},
+				{
+					"file_name": "../../path/docker-compose.standalone.yml",
+					"similarity_id": "e7f732748291078d1db07a05c030f8919cf45ba3b044b8db57313cbf974b9392",
+					"line": 13,
+					"issue_type": "IncorrectValue",
+					"search_key": "services.lynceus.ports",
+					"search_line": 13,
+					"search_value": "",
+					"expected_value": "Docker compose file to have 'ports' attribute bound to a specific host interface.",
+					"actual_value": "Docker compose file doesn't have 'ports' attribute bound to a specific host interface"
+				}
+			]
+		},
+		{
+			"query_name": "Healthcheck Not Set",
+			"query_id": "698ed579-b239-4f8f-a388-baa4bcb13ef8",
+			"query_url": "https://docs.docker.com/compose/compose-file/compose-file-v3/#healthcheck",
+			"severity": "MEDIUM",
+			"platform": "DockerCompose",
+			"cwe": "703",
+			"risk_score": "5.1",
+			"cloud_provider": "COMMON",
+			"category": "Availability",
+			"experimental": false,
+			"description": "Check containers periodically to see if they are running properly.",
+			"description_id": "449b7c5c",
+			"files": [
+				{
+					"file_name": "../../path/docker-compose.standalone.yml",
+					"similarity_id": "c02fee5debd94478bf24d1e43cddf27d2e791c538f985d2ecbf0db1220297b68",
+					"line": 9,
+					"issue_type": "MissingAttribute",
+					"search_key": "services.lynceus",
+					"search_line": 9,
+					"search_value": "",
+					"expected_value": "Healthcheck should be defined.",
+					"actual_value": "Healthcheck is not defined."
+				},
+				{
+					"file_name": "../../path/docker-compose.yml",
+					"similarity_id": "4bcce6fdcf79eb6432bd846333cd83b40cc228ba810f78c0b10c98d612f7c913",
+					"line": 6,
+					"issue_type": "MissingAttribute",
+					"search_key": "services.lynceus",
+					"search_line": 6,
+					"search_value": "",
+					"expected_value": "Healthcheck should be defined.",
+					"actual_value": "Healthcheck is not defined."
+				}
+			]
+		},
+		{
+			"query_name": "Security Opt Not Set",
+			"query_id": "610e266e-6c12-4bca-9925-1ed0cd29742b",
+			"query_url": "https://docs.docker.com/compose/compose-file/compose-file-v3/#security_opt",
+			"severity": "MEDIUM",
+			"platform": "DockerCompose",
+			"cwe": "693",
+			"risk_score": "5.5",
+			"cloud_provider": "COMMON",
+			"category": "Resource Management",
+			"experimental": false,
+			"description": "Attribute 'security_opt' should be defined.",
+			"description_id": "83fb7a65",
+			"files": [
+				{
+					"file_name": "../../path/docker-compose.standalone.yml",
+					"similarity_id": "300a7d00b41be1e3bd8165b61076e8fe65b21e15abbf31f0bb44cf2645b13216",
+					"line": 9,
+					"issue_type": "MissingAttribute",
+					"search_key": "services.lynceus",
+					"search_line": 9,
+					"search_value": "",
+					"expected_value": "Docker compose file to have 'security_opt' attribute",
+					"actual_value": "Docker compose file does not have 'security_opt' attribute"
+				},
+				{
+					"file_name": "../../path/docker-compose.yml",
+					"similarity_id": "2d50e61025320faf3ef90d4f980239cec6292c6a5f2b959ae4eb188a62cd6c32",
+					"line": 6,
+					"issue_type": "MissingAttribute",
+					"search_key": "services.lynceus",
+					"search_line": 6,
+					"search_value": "",
+					"expected_value": "Docker compose file to have 'security_opt' attribute",
+					"actual_value": "Docker compose file does not have 'security_opt' attribute"
+				}
+			]
+		},
+		{
+			"query_name": "Unpinned Actions Full Length Commit SHA",
+			"query_id": "555ab8f9-2001-455e-a077-f2d0f41e2fb9",
+			"query_url": "https://docs.github.com/en/actions/security-guides/security-hardening-for-github-actions#using-third-party-actions",
+			"severity": "LOW",
+			"platform": "CICD",
+			"cwe": "829",
+			"risk_score": "4.1",
+			"cloud_provider": "COMMON",
+			"category": "Supply-Chain",
+			"experimental": false,
+			"description": "Pinning an action to a full length commit SHA is currently the only way to use an action as an immutable release. Pinning to a particular SHA helps mitigate the risk of a bad actor adding a backdoor to the action's repository, as they would need to generate a SHA-1 collision for a valid Git object payload. When selecting a SHA, you should verify it is from the action's repository and not a repository fork.",
+			"description_id": "9cb8402d",
+			"files": [
+				{
+					"file_name": "../../path/.github/workflows/docker-publish.yml",
+					"similarity_id": "464ef864682c6101b5950db09efbb0560b90a31811a5252337638d40929d650d",
+					"line": 102,
+					"issue_type": "IncorrectValue",
+					"search_key": "uses={{docker/login-action@v4}}",
+					"search_line": 102,
+					"search_value": "",
+					"expected_value": "Action pinned to a full length commit SHA.",
+					"actual_value": "Action is not pinned to a full length commit SHA."
+				},
+				{
+					"file_name": "../../path/.github/workflows/docker-publish.yml",
+					"similarity_id": "f4faa9bb15e6beda0e215564339fc74a603f0f0a91820e0ca24ca4aaecba31c5",
+					"line": 110,
+					"issue_type": "IncorrectValue",
+					"search_key": "uses={{docker/metadata-action@v6}}",
+					"search_line": 110,
+					"search_value": "",
+					"expected_value": "Action pinned to a full length commit SHA.",
+					"actual_value": "Action is not pinned to a full length commit SHA."
+				},
+				{
+					"file_name": "../../path/.github/workflows/docker-publish.yml",
+					"similarity_id": "366999ac8daea56eb97914aba957bab1c9038ab52709fafdda0b80a4b77c3374",
+					"line": 98,
+					"issue_type": "IncorrectValue",
+					"search_key": "uses={{docker/setup-buildx-action@v4}}",
+					"search_line": 98,
+					"search_value": "",
+					"expected_value": "Action pinned to a full length commit SHA.",
+					"actual_value": "Action is not pinned to a full length commit SHA."
+				},
+				{
+					"file_name": "../../path/.github/workflows/docker-publish.yml",
+					"similarity_id": "054d98ccbd36008b2fd8cb98cdaece4f014dfe1a0b458738317c75d90823e05c",
+					"line": 93,
+					"issue_type": "IncorrectValue",
+					"search_key": "uses={{docker/setup-qemu-action@v4}}",
+					"search_line": 93,
+					"search_value": "",
+					"expected_value": "Action pinned to a full length commit SHA.",
+					"actual_value": "Action is not pinned to a full length commit SHA."
+				},
+				{
+					"file_name": "../../path/.github/workflows/docker-publish.yml",
+					"similarity_id": "a35df0ec744bfc4b9b5211fe6fbd5edb4f821555dd5f05edf0cd7b605edf0240",
+					"line": 122,
+					"issue_type": "IncorrectValue",
+					"search_key": "uses={{docker/build-push-action@v7}}",
+					"search_line": 122,
+					"search_value": "",
+					"expected_value": "Action pinned to a full length commit SHA.",
+					"actual_value": "Action is not pinned to a full length commit SHA."
+				}
+			]
+		}
+	]
+}
